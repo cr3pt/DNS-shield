@@ -1,5 +1,5 @@
 # Lint settings used by CI (.github/workflows/ci.yml) and `ruff check .` locally.
-target-version = "py313"
+target-version = "py315"
 line-length = 120
 
 [lint]
