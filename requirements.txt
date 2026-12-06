@@ -1,21 +1,21 @@
 # SPDX-License-Identifier: BSD-3-Clause AND LicenseRef-Commons-Clause
 # See the LICENSE file in the project root for full license terms.
 dnslib==0.9.26
-fastapi==0.165.0
-uvicorn[standard]==0.54.0
+fastapi==0.165.2
+uvicorn[standard]==0.55.0
 PyYAML==6.0.4
 requests==2.34.2
 python-multipart==0.0.34
-bcrypt==5.0.0
-cryptography==50.0.2
-pyOpenSSL==26.4.0
-pyotp==2.12.1
+bcrypt==5.1.0
+cryptography==51.0.1
+pyOpenSSL==26.5.1
+pyotp==2.12.4
 qrcode==8.2
 webauthn==3.0.1
-Authlib==1.9.10
+Authlib==1.9.11
 joserfc==1.8.0
 pyroute2==0.9.7
 tldextract==5.4.0
-regex==2026.11.23
-aioquic==1.9.2
+regex==2026.12.2
+aioquic==1.9.3
 dnspython==2.9.2
