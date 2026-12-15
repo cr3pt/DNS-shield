@@ -69,7 +69,7 @@ def _worker(
             while time.monotonic() < deadline:
                 query_name = f"{sequence}.{qname}" if unique_subdomains else qname
                 payload = (
-                    DNSRecord.question(query_name, qtype=qtype).pack()
+                    dnslib.DNSRecord.question(query_name, qtype=qtype).pack()
                     if unique_subdomains
                     else base_payload
                 )
