@@ -265,6 +265,9 @@ class BlocklistManager:
         self._cache_dir = cache_dir
         self._group_cache: dict[str, tuple[int | None, float, dict[str, Any] | None]] = {}
         self._mac_resolver = mac_resolver
+        self._mac_pattern_lock = threading.Lock()
+        self._mac_patterns_version: int | None = None
+        self._mac_patterns_enabled = False
         self._client_names = client_names
         self._cache_dir.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
@@ -562,8 +565,29 @@ class BlocklistManager:
             return candidate
         return None
 
+    def _needs_mac_lookup(self) -> bool:
+        version = getattr(self._config, "version", None)
+        if version is not None and version == self._mac_patterns_version:
+            return self._mac_patterns_enabled
+        with self._mac_pattern_lock:
+            version = getattr(self._config, "version", None)
+            if version is not None and version == self._mac_patterns_version:
+                return self._mac_patterns_enabled
+            groups = self._config.get("client_groups", default=[]) or []
+            blocked = self._config.get("blocked_clients", default=[]) or []
+            enabled = any(
+                str(pattern).lower().startswith("mac:")
+                for group in groups
+                for pattern in (group.get("match") or [])
+            ) or any(str(pattern).lower().startswith("mac:") for pattern in blocked)
+            self._mac_patterns_version = version
+            self._mac_patterns_enabled = enabled
+            return enabled
+
     def mac_for(self, client_ip: str) -> str | None:
-        return self._mac_resolver.mac_for(client_ip) if self._mac_resolver is not None else None
+        if self._mac_resolver is None or not self._needs_mac_lookup():
+            return None
+        return self._mac_resolver.mac_for(client_ip)
 
     def _client_hostname(self, client_ip: str) -> str | None:
         return self._client_names.get(client_ip) if self._client_names is not None else None
