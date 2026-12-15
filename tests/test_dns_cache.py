@@ -218,3 +218,23 @@ def test_bumped_cache_generation_flushes_other_processes_caches(config_store):
     assert cache.get(request) is None
     cache.put(request, _response("gen.example.com", ttl=300))
     assert cache.get(request) is not None
+
+
+
+def test_cache_get_reads_dns_settings_once(config_store):
+    class _CountingConfig:
+        def __init__(self, wrapped):
+            self.wrapped = wrapped
+            self.dns_reads = 0
+
+        def get(self, *keys, default=None):
+            if keys == ("dns",):
+                self.dns_reads += 1
+            return self.wrapped.get(*keys, default=default)
+
+    config = _CountingConfig(config_store)
+    cache = DNSCache(config)
+    config.dns_reads = 0
+
+    assert cache.get(DNSRecord.question("cache-miss.example.com")) is None
+    assert config.dns_reads == 1
