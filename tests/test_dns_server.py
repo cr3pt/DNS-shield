@@ -492,3 +492,25 @@ def test_prefetch_submit_failure_clears_marker_and_releases_slot(monkeypatch):
     # The slot was released despite the failed submission.
     assert dns_server._PREFETCH_SLOTS.acquire(blocking=False)
     dns_server._PREFETCH_SLOTS.release()
+
+
+
+def test_cache_maintenance_prunes_dnssec_status_without_dns_answer_cache(config_store, tmp_path):
+    class _DnssecCache:
+        def __init__(self):
+            self.cleared = 0
+
+        def clear_expired(self):
+            self.cleared += 1
+
+    dnssec_cache = _DnssecCache()
+    resolver = FilteringResolver(
+        BlocklistManager(config_store, tmp_path / "cache"),
+        _NullStats(),
+        config_store,
+        dnssec_cache=dnssec_cache,
+    )
+
+    resolver.maintain_cache()
+
+    assert dnssec_cache.cleared == 1
