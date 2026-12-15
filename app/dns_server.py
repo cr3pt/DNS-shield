@@ -32,6 +32,10 @@ logger = logging.getLogger("dnsshield.dns")
 # finish in the background), prefetch refreshes popular cache entries.
 _RACE_POOL = ThreadPoolExecutor(max_workers=32, thread_name_prefix="dns-race")
 _PREFETCH_POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="dns-prefetch")
+# Four active prefetch workers plus at most twelve queued refreshes. The
+# semaphore bounds ThreadPoolExecutor's otherwise unbounded work queue.
+_PREFETCH_SLOTS = threading.BoundedSemaphore(16)
+
 
 # Below this there's no point starting another upstream attempt.
 _MIN_UPSTREAM_ATTEMPT_SECONDS = 0.05
@@ -726,8 +730,10 @@ class FilteringResolver:
         threshold = float(self._config.get("dns", "cache_prefetch_before_expiry_seconds", default=10))
         min_hits = int(self._config.get("dns", "cache_prefetch_min_hits", default=2))
         for key in self._cache.expiring_soon(threshold, min_hits):
-            self._cache.mark_prefetching(key)
-            _PREFETCH_POOL.submit(self._prefetch_one, key)
+            # If the bounded prefetch queue is full, leave the remaining keys
+            # untouched. A later maintenance tick will pick them up.
+            if not _submit_prefetch(self, key):
+                break
 
     def _prefetch_one(self, key: tuple[str, int, int, str]) -> None:
         qname, qtype, _qclass, variant = key
@@ -750,6 +756,51 @@ class FilteringResolver:
             logger.debug("prefetch of %s failed: %s", qname, exc)
         finally:
             self._cache.clear_prefetching(key)
+
+
+
+
+
+def _submit_prefetch(resolver: FilteringResolver, key: tuple[str, int, int, str]) -> bool:
+    """Submit one cache refresh without allowing the executor queue to grow."""
+    if not _PREFETCH_SLOTS.acquire(blocking=False):
+        return False
+
+    resolver._cache.mark_prefetching(key)
+    try:
+        future = _PREFETCH_POOL.submit(resolver._prefetch_one, key)
+    except RuntimeError:
+        resolver._cache.clear_prefetching(key)
+        _PREFETCH_SLOTS.release()
+        return False
+
+    def _finished(completed) -> None:
+        # A queued Future cancelled during shutdown never enters _prefetch_one,
+        # so release its cache marker here as well as the queue slot.
+        if completed.cancelled():
+            resolver._cache.clear_prefetching(key)
+        _PREFETCH_SLOTS.release()
+
+    future.add_done_callback(_finished)
+    return True
+
+
+def cache_maintenance_interval(
+    config_store,
+    interval_seconds: float = 30.0,
+    prefetch_max_interval_seconds: float = 5.0,
+) -> float:
+    """Use a slower cache sweep unless near-expiry prefetch needs tighter ticks."""
+    interval = max(0.1, float(interval_seconds))
+    dns_config = config_store.get("dns", default={}) or {}
+    if not bool(dns_config.get("cache_prefetch_enabled", False)):
+        return interval
+    try:
+        threshold = float(dns_config.get("cache_prefetch_before_expiry_seconds", 10))
+    except (TypeError, ValueError):
+        threshold = 10.0
+    prefetch_interval = max(0.1, min(float(prefetch_max_interval_seconds), threshold / 2))
+    return min(interval, prefetch_interval)
 
 
 class QuietLogger:
@@ -1026,12 +1077,13 @@ def start_dns_servers(
 
 
 def start_cache_maintenance(
-    resolver: FilteringResolver, interval_seconds: float = 5.0, save_interval_seconds: float = 300.0
+    resolver: FilteringResolver, interval_seconds: float = 30.0, save_interval_seconds: float = 300.0
 ) -> threading.Thread:
     def loop() -> None:
         last_save = time.monotonic()
         while True:
-            time.sleep(interval_seconds)
+            wait_seconds = cache_maintenance_interval(resolver._config, interval_seconds)
+            time.sleep(wait_seconds)
             try:
                 resolver.maintain_cache()
             except Exception:
