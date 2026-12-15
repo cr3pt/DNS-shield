@@ -20,7 +20,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-from dnslib import DNSError, DNSRecord, RCODE
+import dnslib
 
 _MAX_LATENCY_SAMPLES = 250_000
 
@@ -61,7 +61,7 @@ def _worker(
         family, socktype, proto, _canonname, address = socket.getaddrinfo(
             host, port, type=socket.SOCK_DGRAM
         )[0]
-        base_payload = DNSRecord.question(qname, qtype=qtype).pack()
+        base_payload = dnslib.DNSRecord.question(qname, qtype=qtype).pack()
         with socket.socket(family, socktype, proto) as sock:
             sock.connect(address)
             sequence = 0
@@ -85,14 +85,14 @@ def _worker(
                 try:
                     sock.send(wire)
                     data = sock.recv(65535)
-                    reply = DNSRecord.parse(data)
+                    reply = dnslib.DNSRecord.parse(data)
                 except TimeoutError:
                     timeouts += 1
                     continue
                 except OSError:
                     errors += 1
                     break
-                except (DNSError, ValueError):
+                except (dnslib.DNSError, ValueError):
                     errors += 1
                     continue
 
@@ -102,7 +102,7 @@ def _worker(
 
                 elapsed_ms = (time.perf_counter() - started) * 1000
                 responses += 1
-                rcode_counts[RCODE.get(reply.header.rcode, str(reply.header.rcode))] += 1
+                rcode_counts[dnslib.RCODE.get(reply.header.rcode, str(reply.header.rcode))] += 1
                 samples_seen += 1
                 if len(latency_samples) < max_samples:
                     latency_samples.append(elapsed_ms)
@@ -111,7 +111,7 @@ def _worker(
                     index = rng.randrange(samples_seen)
                     if index < max_samples:
                         latency_samples[index] = elapsed_ms
-    except (OSError, DNSError, ValueError):
+    except (OSError, dnslib.DNSError, ValueError):
         errors += 1
 
     return {
