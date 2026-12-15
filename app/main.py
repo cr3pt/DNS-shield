@@ -307,7 +307,7 @@ def main() -> None:
         dot_port = int(config_store.get("dns", "dot_port", default=853))
         dns_address = config_store.get("dns", "listen_address", default="0.0.0.0")
         try:
-            start_dot_server(resolver, cert_path, key_path, address=dns_address, port=dot_port)
+            start_dot_server(resolver, cert_path, key_path, address=dns_address, port=dot_port, config_store=config_store)
         except OSError as exc:
             logger.warning("could not start DoT server on %s:%d: %s", dns_address, dot_port, exc)
 
