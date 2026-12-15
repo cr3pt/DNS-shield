@@ -69,3 +69,39 @@ def test_pooled_servers_answer_queries(config_store):
     finally:
         for server in servers:
             server.stop()
+
+
+
+def test_performance_profiles_bound_dns_workers_and_queues(config_store, monkeypatch):
+    config_store.mutate(
+        lambda d: d.setdefault("dns", {}).update({"server_threads": 64})
+    )
+    monkeypatch.delenv("DNSSHIELD_DNS_THREADS", raising=False)
+    monkeypatch.delenv("DNSSHIELD_DNS_QUEUE_PER_THREAD", raising=False)
+
+    monkeypatch.setenv("DNSSHIELD_PERFORMANCE_PROFILE", "balanced")
+    assert dns_server._server_threads(config_store) == 8
+    assert dns_server._server_queue_per_thread() == 8
+
+    monkeypatch.setenv("DNSSHIELD_PERFORMANCE_PROFILE", "eco")
+    assert dns_server._server_threads(config_store) == 4
+    assert dns_server._server_queue_per_thread() == 4
+
+    # Explicit operator tuning wins; smaller config values are never raised.
+    monkeypatch.setenv("DNSSHIELD_DNS_THREADS", "2")
+    monkeypatch.setenv("DNSSHIELD_DNS_QUEUE_PER_THREAD", "3")
+    assert dns_server._server_threads(config_store) == 2
+    assert dns_server._server_queue_per_thread() == 3
+
+    config_store.mutate(
+        lambda d: d.setdefault("dns", {}).update({"server_threads": 2})
+    )
+    monkeypatch.delenv("DNSSHIELD_DNS_THREADS")
+    assert dns_server._server_threads(config_store) == 2
+
+
+def test_invalid_performance_profile_falls_back_to_balanced(monkeypatch):
+    monkeypatch.setenv("DNSSHIELD_PERFORMANCE_PROFILE", "turbo")
+    monkeypatch.delenv("DNSSHIELD_DNS_QUEUE_PER_THREAD", raising=False)
+    assert dns_server._performance_profile() == "balanced"
+    assert dns_server._server_queue_per_thread() == 8
