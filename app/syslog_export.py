@@ -78,9 +78,9 @@ class SyslogForwarder:
 
     def submit(self, entry: dict) -> None:
         """Queue one logged query (dict with ts, client, domain, qtype, blocked, reason)."""
-        if not self.enabled():
-            return
         cfg = self._settings()
+        if not cfg.get("syslog_enabled") or not cfg.get("syslog_host"):
+            return
         if cfg.get("syslog_only_blocked") and not entry.get("blocked"):
             return
         self._ensure_started()
