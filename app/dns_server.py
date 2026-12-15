@@ -28,6 +28,7 @@ from app.safe_search import find_safe_search_target
 
 logger = logging.getLogger("dnsshield.dns")
 
+
 def _race_pool_worker_limit() -> int:
     """Keep the optional upstream race pool proportionate to the selected host profile."""
     profile = os.environ.get("DNSSHIELD_PERFORMANCE_PROFILE", "balanced").strip().lower()
