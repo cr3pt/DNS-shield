@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 
 from app.blocklist import BlocklistManager
 from app.stats import Stats
-from app.syslog_export import format_message
+from app.syslog_export import SyslogForwarder, format_message
 from app.web.server import CSRF_COOKIE_NAME, CSRF_HEADER_NAME, create_app
 
 
@@ -136,3 +136,19 @@ def test_syslog_settings_validation(config_store, tmp_path):
     ok = client.patch("/api/settings/logging", json={"syslog_enabled": True, "syslog_host": "[fd00::5]", "syslog_protocol": "tcp"})
     assert ok.status_code == 200
     assert config_store.get("logging", "syslog_host") == "fd00::5"
+
+
+
+def test_syslog_submit_reads_settings_once_when_disabled():
+    class _Config:
+        calls = 0
+
+        def get(self, *keys, default=None):
+            self.calls += 1
+            return {}
+
+    config = _Config()
+    forwarder = SyslogForwarder(config)
+    forwarder.submit({"ts": 0, "client": "192.0.2.1", "domain": "example.com", "qtype": "A", "blocked": False})
+
+    assert config.calls == 1
