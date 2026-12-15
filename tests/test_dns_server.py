@@ -467,8 +467,9 @@ def test_prefetch_submission_is_bounded_and_cancelled_jobs_are_unmarked(monkeypa
 
 def test_prefetch_submit_failure_clears_marker_and_releases_slot(monkeypatch):
     class _Cache:
-        marked = set()
-        cleared = set()
+        def __init__(self):
+            self.marked = set()
+            self.cleared = set()
 
         def mark_prefetching(self, key):
             self.marked.add(key)
@@ -490,3 +491,4 @@ def test_prefetch_submit_failure_clears_marker_and_releases_slot(monkeypatch):
     assert key in cache.cleared
     # The slot was released despite the failed submission.
     assert dns_server._PREFETCH_SLOTS.acquire(blocking=False)
+    dns_server._PREFETCH_SLOTS.release()
