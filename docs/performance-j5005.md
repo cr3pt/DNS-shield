@@ -83,3 +83,9 @@ Gdy pula nie może zarezerwować miejsca dla wszystkich upstreamów danego zapyt
 - Gdy PTR resolver jest wolny lub kolejka jest pełna, nowy lookup jest pomijany bez blokowania odpowiedzi DNS. Adres nie trafia do trwałej listy oczekujących i może zostać ponowiony przy następnym zapytaniu klienta.
 - Wygasłe nazwy nie są zwracane ani pokazywane w snapshotach dashboardu; nieudane lookupy nadal korzystają z krótszego negative TTL.
 - Wątek PTR jest uruchamiany leniwie dopiero przy pierwszym rzeczywistym lookupie. Przy domyślnie wyłączonym reverse DNS nie powstaje dodatkowy wątek w każdym procesie DNS.
+
+
+## Odczyt tabeli ARP tylko przy regułach MAC
+
+- Poller `/proc/net/arp` nie uruchamia się przy starcie każdego procesu DNS. `BlocklistManager` sprawdza MAC tylko wtedy, gdy aktywna konfiguracja zawiera wzorce `mac:` w grupach klientów albo na liście zablokowanych klientów.
+- Po dodaniu reguły MAC w trakcie działania pierwsze zapytanie, które jej potrzebuje, uruchamia odczyt tabeli i okresowe odświeżanie. Zmiany konfiguracji są wykrywane po wersji `ConfigStore`.
