@@ -25,7 +25,13 @@ from app.config import ConfigStore
 from app.dhcp.rogue_detector import RogueDhcpDetector
 from app.dhcp.server import DhcpServer
 from app.dns_cache import DNSCache
-from app.dns_server import build_resolver, reuse_port_supported, start_dns_servers, start_dot_server
+from app.dns_server import (
+    build_resolver,
+    performance_pool_limits,
+    reuse_port_supported,
+    start_dns_servers,
+    start_dot_server,
+)
 from app.dnssec import DnssecCache
 from app.enrichment_store import EnrichmentStore
 from app.graph import ClientDomainGraph
@@ -317,7 +323,16 @@ def main() -> None:
         doq_port = int(config_store.get("dns", "doq_port", default=doq.DEFAULT_PORT))
         dns_address = config_store.get("dns", "listen_address", default="0.0.0.0")
         try:
-            doq.start_server(resolver, cert_path, key_path, address=dns_address, port=doq_port)
+            doq_threads, doq_queue_per_thread = performance_pool_limits(config_store)
+            doq.start_server(
+                resolver,
+                cert_path,
+                key_path,
+                address=dns_address,
+                port=doq_port,
+                threads=doq_threads,
+                queue_per_thread=doq_queue_per_thread,
+            )
         except Exception as exc:
             logger.warning("could not start DoQ server on %s:%d: %s", dns_address, doq_port, exc)
 

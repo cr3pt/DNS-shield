@@ -213,15 +213,31 @@ class DoQServer:
         self._executor.shutdown(wait=False, cancel_futures=True)
 
 
-def start_server(resolver, cert_path, key_path, address: str = "0.0.0.0", port: int = DEFAULT_PORT, threads: int = 16):
-    """Answer DoQ queries with the given resolver (the same FilteringResolver
-    that serves plain DNS, so filtering, caching and logging all apply)."""
+def start_server(
+    resolver,
+    cert_path,
+    key_path,
+    address: str = "0.0.0.0",
+    port: int = DEFAULT_PORT,
+    threads: int = 16,
+    queue_per_thread: int = 8,
+):
+    """Answer DoQ queries with the shared resolver and a bounded worker queue.
+
+    Requests beyond the active-worker plus queue capacity receive REFUSED,
+    rather than growing ThreadPoolExecutor's unbounded submission queue.
+    """
     from dnslib import RCODE, DNSRecord
+
+    threads = max(1, int(threads))
+    queue_per_thread = max(0, int(queue_per_thread))
+    max_in_flight = threads * (1 + queue_per_thread)
 
     configuration = QuicConfiguration(alpn_protocols=ALPN, is_client=False, idle_timeout=_IDLE_TIMEOUT)
     configuration.load_cert_chain(str(cert_path), str(key_path))
     executor = ThreadPoolExecutor(max_workers=threads, thread_name_prefix="doq-request")
     loop = _event_loop()
+    in_flight = 0
 
     def _resolve(message: bytes, client_address) -> bytes:
         request = DNSRecord.parse(message)
@@ -240,11 +256,24 @@ def start_server(resolver, cert_path, key_path, address: str = "0.0.0.0", port: 
         return handle
 
     async def _answer(protocol, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        nonlocal in_flight
         try:
             head = await reader.readexactly(2)
             message = await reader.readexactly(struct.unpack("!H", head)[0])
-            peer = protocol._quic._network_paths[0].addr if protocol._quic._network_paths else ("?", 0)
-            answer = await loop.run_in_executor(executor, _resolve, message, (peer[0], peer[1]))
+            if in_flight >= max_in_flight:
+                # The event loop serializes this counter: no lock is needed,
+                # and overload is rejected before it reaches the executor.
+                request = DNSRecord.parse(message)
+                reply = request.reply()
+                reply.header.rcode = RCODE.REFUSED
+                answer = reply.pack()
+            else:
+                peer = protocol._quic._network_paths[0].addr if protocol._quic._network_paths else ("?", 0)
+                in_flight += 1
+                try:
+                    answer = await loop.run_in_executor(executor, _resolve, message, (peer[0], peer[1]))
+                finally:
+                    in_flight -= 1
             answer = _with_zero_id(answer)
             writer.write(struct.pack("!H", len(answer)) + answer)
             writer.write_eof()
