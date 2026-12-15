@@ -102,3 +102,56 @@ def test_race_does_not_wait_past_the_deadline_for_a_stuck_worker(config_store, t
         release.set()
     assert response.header.rcode == RCODE.SERVFAIL
     assert time.monotonic() - start < 3.0
+
+
+
+def test_race_pool_saturation_falls_back_to_the_same_upstreams_sequentially(config_store, tmp_path, monkeypatch):
+    import threading
+
+    config_store.mutate(
+        lambda d: d.setdefault("dns", {}).update(
+            {
+                "upstreams": ["192.0.2.1:53", "192.0.2.2:53"],
+                "upstream_timeout_seconds": 1.0,
+                "upstream_total_timeout_seconds": 3.0,
+                "upstream_strategy": "race",
+            }
+        )
+    )
+    # Only one slot is available but the query needs two. Reservation is
+    # all-or-nothing, so the race executor is not used for either upstream.
+    monkeypatch.setattr(dns_server, "_RACE_SLOTS", threading.BoundedSemaphore(1))
+
+    class _UnexpectedPool:
+        def submit(self, *_args, **_kwargs):
+            raise AssertionError("saturated fallback must not submit executor work")
+
+    monkeypatch.setattr(dns_server, "_RACE_POOL", _UnexpectedPool())
+    tried = []
+
+    def forward(data, upstream, timeout):
+        tried.append(upstream)
+        if upstream == "192.0.2.1:53":
+            raise TimeoutError("first upstream timed out")
+        return DNSRecord.parse(data).reply().pack()
+
+    monkeypatch.setattr(dns_server.upstream_transport, "forward", forward)
+    response = _resolver(config_store, tmp_path).resolve(DNSRecord.question("example.com", "A"), None)
+
+    assert response.header.rcode == RCODE.NOERROR
+    assert tried == ["192.0.2.1:53", "192.0.2.2:53"]
+    # The partial reservation was released before the sequential fallback.
+    assert dns_server._RACE_SLOTS.acquire(blocking=False)
+    dns_server._RACE_SLOTS.release()
+
+
+def test_race_pool_worker_limit_follows_profile_and_explicit_override(monkeypatch):
+    monkeypatch.delenv("DNSSHIELD_DNS_THREADS", raising=False)
+    monkeypatch.setenv("DNSSHIELD_PERFORMANCE_PROFILE", "balanced")
+    assert dns_server._race_pool_worker_limit() == 8
+
+    monkeypatch.setenv("DNSSHIELD_PERFORMANCE_PROFILE", "eco")
+    assert dns_server._race_pool_worker_limit() == 4
+
+    monkeypatch.setenv("DNSSHIELD_DNS_THREADS", "2")
+    assert dns_server._race_pool_worker_limit() == 2
