@@ -9,7 +9,7 @@ import threading
 from dnslib import DNSRecord
 
 from app import dns_server
-from app.dns_server import _BoundedPoolMixIn, start_dns_servers
+from app.dns_server import _BoundedPoolMixIn, performance_pool_limits, start_dns_servers
 
 
 class _FakeServer(_BoundedPoolMixIn):
@@ -105,3 +105,22 @@ def test_invalid_performance_profile_falls_back_to_balanced(monkeypatch):
     monkeypatch.delenv("DNSSHIELD_DNS_QUEUE_PER_THREAD", raising=False)
     assert dns_server._performance_profile() == "balanced"
     assert dns_server._server_queue_per_thread() == 8
+
+
+
+def test_performance_pool_limits_match_balanced_and_eco(config_store, monkeypatch):
+    config_store.mutate(
+        lambda d: d.setdefault("dns", {}).update({"server_threads": 64})
+    )
+    monkeypatch.delenv("DNSSHIELD_DNS_THREADS", raising=False)
+    monkeypatch.delenv("DNSSHIELD_DNS_QUEUE_PER_THREAD", raising=False)
+
+    monkeypatch.setenv("DNSSHIELD_PERFORMANCE_PROFILE", "balanced")
+    assert performance_pool_limits(config_store) == (8, 8)
+
+    monkeypatch.setenv("DNSSHIELD_PERFORMANCE_PROFILE", "eco")
+    assert performance_pool_limits(config_store) == (4, 4)
+
+    monkeypatch.setenv("DNSSHIELD_DNS_THREADS", "2")
+    monkeypatch.setenv("DNSSHIELD_DNS_QUEUE_PER_THREAD", "3")
+    assert performance_pool_limits(config_store) == (2, 3)
