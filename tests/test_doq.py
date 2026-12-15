@@ -4,9 +4,11 @@
 """DNS-over-QUIC (RFC 9250): DNS-shield as a DoQ client and as a DoQ server."""
 
 import socket
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
-from dnslib import QTYPE, RR, A, DNSRecord
+from dnslib import QTYPE, RCODE, RR, A, DNSRecord
 
 from app import doq, upstream
 from app.tls import ensure_self_signed_cert
@@ -112,5 +114,51 @@ def test_doq_clients_get_the_same_filtering(config_store, tmp_path, monkeypatch)
         assert answer.header.rcode == 3 and answer.header.id == query.header.id
         assert stats.rows == [("x.ads.example", True, "127.0.0.1")]
     finally:
+        doq.reset_connections()
+        server.stop()
+
+
+
+def test_server_refuses_doq_overload_without_queueing(tmp_path, monkeypatch):
+    class _BlockingResolver(_Resolver):
+        def __init__(self):
+            super().__init__()
+            self.entered = threading.Event()
+            self.release = threading.Event()
+
+        def resolve(self, request, handler):
+            self.entered.set()
+            self.release.wait(4)
+            return super().resolve(request, handler)
+
+    cert, key = tmp_path / "cert.pem", tmp_path / "key.pem"
+    ensure_self_signed_cert(cert, key)
+    resolver = _BlockingResolver()
+    port = _free_udp_port()
+    server = doq.start_server(
+        resolver, cert, key, address="127.0.0.1", port=port, threads=1, queue_per_thread=0
+    )
+
+    def trust_test_cert(configuration):
+        configuration.load_verify_locations(cafile=str(cert))
+        configuration.server_name = "dns-shield.local"
+
+    monkeypatch.setattr(doq, "configure_client", trust_test_cert)
+    doq.reset_connections()
+    try:
+        target = f"quic://127.0.0.1:{port}"
+        with ThreadPoolExecutor(max_workers=1) as clients:
+            first = clients.submit(upstream.forward, DNSRecord.question("first.example").pack(), target, 4.0)
+            assert resolver.entered.wait(2)
+            overloaded = DNSRecord.parse(
+                upstream.forward(DNSRecord.question("second.example").pack(), target, 4.0)
+            )
+            assert overloaded.header.rcode == RCODE.REFUSED
+
+            resolver.release.set()
+            completed = DNSRecord.parse(first.result(timeout=5))
+            assert completed.header.rcode == RCODE.NOERROR
+    finally:
+        resolver.release.set()
         doq.reset_connections()
         server.stop()
