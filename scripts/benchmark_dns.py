@@ -20,7 +20,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-from dnslib import DNSRecord, DNSError, RCODE
+from dnslib import DNSError, DNSRecord, RCODE
 
 _MAX_LATENCY_SAMPLES = 250_000
 
