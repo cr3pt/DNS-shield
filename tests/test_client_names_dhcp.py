@@ -118,6 +118,7 @@ def test_ptr_lookup_queue_is_bounded_and_never_blocks_dns_touch(monkeypatch):
         names.touch("192.0.2.2")
         names.touch("192.0.2.3")
 
+        assert names._worker_started
         assert names._queue.maxsize == 2
         assert names._queue.qsize() == 2
         assert names._pending == {"192.0.2.1", "192.0.2.2"}
