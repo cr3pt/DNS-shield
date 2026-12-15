@@ -61,7 +61,6 @@ def _run_dns_worker(worker_id: int, num_workers: int, data_dir: Path, log_level:
 
     client_names = ClientNameResolver(config_store, leases_db=data_dir / "dhcp_leases.db")
     mac_resolver = MacResolver()
-    mac_resolver.start()
 
     blocklist = BlocklistManager(
         config_store,
@@ -170,7 +169,6 @@ def main() -> None:
 
     client_names = ClientNameResolver(config_store, leases_db=DATA_DIR / "dhcp_leases.db")
     mac_resolver = MacResolver()
-    mac_resolver.start()
 
     logger.info("loading blocklist cache from disk ...")
     blocklist = BlocklistManager(

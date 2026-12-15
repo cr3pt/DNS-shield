@@ -37,14 +37,19 @@ class MacResolver:
         self._lock = threading.Lock()
         self._table: dict[str, str] = {}
         self._stop_event = threading.Event()
+        self._start_lock = threading.Lock()
         self._thread: threading.Thread | None = None
 
     def start(self) -> None:
-        if self._thread is not None:
-            return
-        self._refresh()
-        self._thread = threading.Thread(target=self._loop, name="mac-resolver", daemon=True)
-        self._thread.start()
+        # Keep the explicit start API, but callers that only construct a
+        # resolver do not pay for ARP polling until a MAC lookup is needed.
+        with self._start_lock:
+            if self._thread is not None:
+                return
+            self._refresh()
+            thread = threading.Thread(target=self._loop, name="mac-resolver", daemon=True)
+            thread.start()
+            self._thread = thread
 
     def stop(self) -> None:
         self._stop_event.set()
@@ -59,9 +64,13 @@ class MacResolver:
             self._table = table
 
     def mac_for(self, ip: str) -> str | None:
+        if self._thread is None:
+            self.start()
         with self._lock:
             return self._table.get(ip)
 
     def snapshot(self) -> dict[str, str]:
+        if self._thread is None:
+            self.start()
         with self._lock:
             return dict(self._table)

@@ -197,3 +197,51 @@ def test_upstream_override_follows_the_most_specific_group(config_store, manager
     assert resolver._select_upstreams("example.com", "192.168.1.50") == ["8.8.8.8:53"]
     assert resolver._select_upstreams("example.com", "192.168.1.60") == ["1.1.1.1:53"]
     assert resolver._select_upstreams("example.com", "10.0.0.1") == ["1.1.1.1:53"]
+
+
+
+def test_mac_resolver_is_not_used_when_config_has_no_mac_patterns(config_store, tmp_path):
+    class _MacResolver:
+        def __init__(self):
+            self.calls = 0
+
+        def mac_for(self, client_ip):
+            self.calls += 1
+            return "AA:BB:CC:DD:EE:FF"
+
+    config_store.mutate(
+        lambda d: d.update(
+            {
+                "client_groups": [_group("ByIp", "192.168.1.50")],
+                "blocked_clients": ["192.168.1.99"],
+            }
+        )
+    )
+    mac_resolver = _MacResolver()
+    manager = BlocklistManager(config_store, tmp_path / "cache", mac_resolver=mac_resolver)
+
+    assert manager.group_name_for("192.168.1.50") == "ByIp"
+    manager.block_reason("example.com", "192.168.1.99")
+    assert mac_resolver.calls == 0
+
+
+def test_mac_resolver_is_used_after_a_mac_pattern_is_added(config_store, tmp_path):
+    class _MacResolver:
+        def __init__(self):
+            self.calls = 0
+
+        def mac_for(self, client_ip):
+            self.calls += 1
+            return "AA:BB:CC:DD:EE:FF"
+
+    config_store.mutate(lambda d: d.update({"client_groups": [_group("ByIp", "192.168.1.50")]}))
+    mac_resolver = _MacResolver()
+    manager = BlocklistManager(config_store, tmp_path / "cache", mac_resolver=mac_resolver)
+    assert manager.group_name_for("192.168.1.50") == "ByIp"
+    assert mac_resolver.calls == 0
+
+    config_store.mutate(
+        lambda d: d.update({"client_groups": [_group("ByMac", "mac:AA:BB:CC:DD:EE:FF")]})
+    )
+    assert manager.group_name_for("192.168.1.50") == "ByMac"
+    assert mac_resolver.calls == 1
