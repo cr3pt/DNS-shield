@@ -903,6 +903,11 @@ def _server_threads(config_store) -> int:
     return min(configured, profile_limit)
 
 
+def performance_pool_limits(config_store) -> tuple[int, int]:
+    """Return (worker_count, queued_requests_per_worker) for DNS listeners."""
+    return _server_threads(config_store), _server_queue_per_thread()
+
+
 def reuse_port_supported() -> bool:
     return hasattr(socket, "SO_REUSEPORT")
 
