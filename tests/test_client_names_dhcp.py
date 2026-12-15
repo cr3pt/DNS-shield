@@ -166,3 +166,23 @@ def test_expired_ptr_names_are_not_returned_or_included_in_snapshot():
     assert names.get("192.0.2.1") is None
     assert names.snapshot() == {}
     assert not names._cache
+
+
+
+def test_ptr_worker_is_lazy_and_skips_dhcp_known_clients(tmp_path):
+    config = _Config(
+        {
+            "dns": {
+                "client_names_from_dhcp": True,
+                "resolve_client_names": True,
+                "client_name_resolver": "192.0.2.53",
+            },
+            "dhcp": {"scopes": []},
+        }
+    )
+    _store(tmp_path)
+    names = ClientNameResolver(config, leases_db=tmp_path / "dhcp_leases.db")
+
+    assert not names._worker_started
+    names.touch("192.168.1.50")
+    assert not names._worker_started  # already named by the DHCP lease
