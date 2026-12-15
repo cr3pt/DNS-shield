@@ -34,3 +34,22 @@ Zmienne wymagają odtworzenia kontenera. Zmierz opóźnienia p95/p99, liczbę od
 - Tryb SQLite WAL jest ustawiany podczas inicjalizacji bazy, a nie przy każdym krótkim połączeniu odczytowym. `synchronous=NORMAL` pozostaje ustawiane dla każdego połączenia.
 
 To ogranicza zbędne blokady i ryzyko nieograniczonego wzrostu kolejki. Nie zastępuje testu obciążeniowego ani pomiaru poboru energii.
+
+
+## DNS-over-QUIC (DoQ)
+
+Gdy DoQ jest włączony, korzysta z tych samych limitów profilu co UDP, TCP i DoT: `balanced` używa 8 wątków, a `eco` 4. Liczba aktywnych i oczekujących zadań jest ograniczona do liczby wątków pomnożonej przez (1 + limit kolejki). Dodatkowe zapytania dostają DNS `REFUSED` zamiast trafiać do nieograniczonej kolejki executora. Ta ścieżka dotyczy tylko opcjonalnego listenera DoQ.
+
+## Pomiar opóźnień i przepustowości
+
+Uruchom generator z **innego urządzenia w LAN**, aby obciążenie klienta nie zniekształcało pomiaru mini PC:
+
+```bash
+python scripts/benchmark_dns.py --host 192.168.1.10 --qname example.com --duration 120 --concurrency 1
+python scripts/benchmark_dns.py --host 192.168.1.10 --qname example.com --duration 120 --concurrency 4
+python scripts/benchmark_dns.py --host 192.168.1.10 --qname example.com --duration 120 --concurrency 8
+```
+
+Raport JSON zawiera odpowiedzi/s, p50/p95/p99, proporcję odpowiedzi, timeouty i rozkład RCODE. Domyślny tryb wielokrotnie pyta o tę samą nazwę, więc po pierwszym zapytaniu mierzy głównie ścieżkę cache. Opcja `--unique-subdomains` wysyła kolejne nazwy `<licznik>.<qname>` i nadaje się wyłącznie do domeny/strefy, którą kontrolujesz (np. z wildcard DNS).
+
+Porównuj te same nazwy, czas trwania, liczbę klientów i konfigurację upstream dla profili `balanced` i `eco`. Zapisz wyniki JSON i odczyty Wh z miernika energii w gniazdku. Sam skrypt nie mierzy poboru energii ani CPU serwera.
