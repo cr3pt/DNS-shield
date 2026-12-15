@@ -89,7 +89,10 @@ def _worker(
                 except TimeoutError:
                     timeouts += 1
                     continue
-                except (OSError, DNSError, ValueError):
+                except OSError:
+                    errors += 1
+                    break
+                except (DNSError, ValueError):
                     errors += 1
                     continue
 
@@ -108,7 +111,7 @@ def _worker(
                     index = rng.randrange(samples_seen)
                     if index < max_samples:
                         latency_samples[index] = elapsed_ms
-    except OSError:
+    except (OSError, DNSError, ValueError):
         errors += 1
 
     return {
