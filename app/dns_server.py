@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+import os
 import queue
 import random
 import socket
@@ -780,7 +781,28 @@ class QuietLogger:
 DEFAULT_SERVER_THREADS = 64
 # Requests waiting for a free thread, per server; past that a UDP query is
 # dropped (the client retries) and a TCP connection is closed.
-_SERVER_QUEUE_PER_THREAD = 16
+_SERVER_QUEUE_PER_THREAD = 8
+_PROFILE_LIMITS = {
+    # A modest amount of parallelism suits small x86 mini PCs while leaving
+    # room for network I/O to overlap. Pools create threads lazily.
+    "balanced": (8, 8),
+    "eco": (4, 4),
+}
+
+
+def _performance_profile() -> str:
+    profile = os.environ.get("DNSSHIELD_PERFORMANCE_PROFILE", "balanced").strip().lower()
+    return profile if profile in _PROFILE_LIMITS else "balanced"
+
+
+def _server_queue_per_thread() -> int:
+    raw = os.environ.get("DNSSHIELD_DNS_QUEUE_PER_THREAD")
+    if raw is not None:
+        try:
+            return max(1, min(int(raw), 128))
+        except ValueError:
+            logger.warning("invalid DNSSHIELD_DNS_QUEUE_PER_THREAD=%r; using profile default", raw)
+    return _PROFILE_LIMITS[_performance_profile()][1]
 
 
 class _BoundedPoolMixIn:
@@ -789,6 +811,7 @@ class _BoundedPoolMixIn:
     up) can't spawn thousands of threads and exhaust memory."""
 
     pool_size = DEFAULT_SERVER_THREADS
+    queue_per_thread = _SERVER_QUEUE_PER_THREAD
     dropped = 0
 
     def _pool(self) -> tuple[ThreadPoolExecutor, threading.BoundedSemaphore]:
@@ -796,7 +819,7 @@ class _BoundedPoolMixIn:
         if pool is None:
             pool = (
                 ThreadPoolExecutor(max_workers=self.pool_size, thread_name_prefix="dns-request"),
-                threading.BoundedSemaphore(self.pool_size * (1 + _SERVER_QUEUE_PER_THREAD)),
+                threading.BoundedSemaphore(self.pool_size * (1 + self.queue_per_thread)),
             )
             self._request_pool = pool
         return pool
@@ -851,15 +874,30 @@ class _ReusePortTCPServer(_PooledTCPServer):
         super().server_bind()
 
 
-def _with_pool_size(server_class, pool_size: int):
-    return type(server_class.__name__, (server_class,), {"pool_size": max(1, pool_size)})
+def _with_pool_size(server_class, pool_size: int, queue_per_thread: int = _SERVER_QUEUE_PER_THREAD):
+    return type(
+        server_class.__name__,
+        (server_class,),
+        {"pool_size": max(1, pool_size), "queue_per_thread": max(1, queue_per_thread)},
+    )
 
 
 def _server_threads(config_store) -> int:
+    # An explicit environment override is useful for benchmarking or hosts
+    # with more cores. Otherwise cap the legacy config value to the selected
+    # profile; lower values configured by the operator are always respected.
+    raw = os.environ.get("DNSSHIELD_DNS_THREADS")
+    if raw is not None:
+        try:
+            return max(1, min(int(raw), 256))
+        except ValueError:
+            logger.warning("invalid DNSSHIELD_DNS_THREADS=%r; using profile default", raw)
     try:
-        return int(config_store.get("dns", "server_threads", default=DEFAULT_SERVER_THREADS))
+        configured = max(1, int(config_store.get("dns", "server_threads", default=DEFAULT_SERVER_THREADS)))
     except (TypeError, ValueError):
-        return DEFAULT_SERVER_THREADS
+        configured = DEFAULT_SERVER_THREADS
+    profile_limit = _PROFILE_LIMITS[_performance_profile()][0]
+    return min(configured, profile_limit)
 
 
 def reuse_port_supported() -> bool:
@@ -890,6 +928,7 @@ def start_dot_server(
     key_path,
     address: str = "0.0.0.0",
     port: int = 853,
+    config_store=None,
 ) -> DNSServer:
     ssl_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ssl_context.load_cert_chain(certfile=str(cert_path), keyfile=str(key_path))
@@ -900,7 +939,11 @@ def start_dot_server(
         port=port,
         tcp=True,
         logger=QuietLogger(),
-        server=_make_dot_server_class(ssl_context),
+        server=_with_pool_size(
+            _make_dot_server_class(ssl_context),
+            _server_threads(config_store) if config_store is not None else DEFAULT_SERVER_THREADS,
+            _server_queue_per_thread() if config_store is not None else _SERVER_QUEUE_PER_THREAD,
+        ),
     )
     server.start_thread()
     logger.info("DoT server listening on %s:%d (tls)", address, port)
@@ -953,8 +996,13 @@ def start_dns_servers(
     port = int(config_store.get("dns", "listen_port", default=53))
 
     threads = _server_threads(config_store)
-    udp_server = _with_pool_size(_ReusePortUDPServer if reuse_port else _PooledUDPServer, threads)
-    tcp_server = _with_pool_size(_ReusePortTCPServer if reuse_port else _PooledTCPServer, threads)
+    queue_per_thread = _server_queue_per_thread()
+    udp_server = _with_pool_size(
+        _ReusePortUDPServer if reuse_port else _PooledUDPServer, threads, queue_per_thread
+    )
+    tcp_server = _with_pool_size(
+        _ReusePortTCPServer if reuse_port else _PooledTCPServer, threads, queue_per_thread
+    )
     servers = [
         DNSServer(resolver, address=address, port=port, tcp=False, logger=logger_, server=udp_server),
         DNSServer(resolver, address=address, port=port, tcp=True, logger=logger_, server=tcp_server),
