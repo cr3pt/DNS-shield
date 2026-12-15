@@ -688,6 +688,38 @@ class FilteringResolver:
         grace = float(self._config.get("dns", "cache_stale_grace_seconds", default=3600))
         return self._cache.get_stale(request, grace, variant)
 
+    def _forward_race_sequential(
+        self,
+        request: DNSRecord,
+        payload: _UpstreamPayload,
+        upstreams: list[str],
+        timeout: float,
+        qname: str,
+        variant: str,
+        deadline: float,
+        *,
+        reason: str,
+    ) -> DNSRecord:
+        """Fallback using the same upstream set without adding executor work."""
+        logger.debug("upstream race capacity unavailable for %s (%s); trying upstreams sequentially", qname, reason)
+        for upstream in upstreams:
+            start = time.monotonic()
+            remaining = deadline - start
+            if remaining < _MIN_UPSTREAM_ATTEMPT_SECONDS:
+                break
+            try:
+                resp = upstream_transport.forward(payload.for_upstream(upstream), upstream, min(timeout, remaining))
+                if self._upstream_stats is not None:
+                    self._upstream_stats.record(upstream, time.monotonic() - start, True)
+                return self._finish_upstream_response(request, resp, qname)
+            except Exception as exc:
+                if self._upstream_stats is not None:
+                    self._upstream_stats.record(upstream, time.monotonic() - start, False)
+                logger.warning(
+                    "upstream %s failed for %s (race fallback): %s: %s", upstream, qname, type(exc).__name__, exc
+                )
+        return self._upstream_failure_reply(request, qname, variant)
+
     def _forward_race(
         self,
         request: DNSRecord,
@@ -714,10 +746,36 @@ class FilteringResolver:
                     self._upstream_stats.record(upstream, time.monotonic() - start, False)
                 results.put((upstream, None, exc))
 
-        for upstream in upstreams:
-            _RACE_POOL.submit(worker, upstream)
-
+        # Reserve capacity for the entire query before submitting anything.
+        # This avoids partially racing a subset just because the global pool
+        # is busy; under pressure the same upstreams are tried in order.
+        reserved = 0
         for _ in upstreams:
+            if not _RACE_SLOTS.acquire(blocking=False):
+                for _ in range(reserved):
+                    _RACE_SLOTS.release()
+                return self._forward_race_sequential(
+                    request, payload, upstreams, timeout, qname, variant, deadline, reason="pool saturated"
+                )
+            reserved += 1
+
+        submitted = 0
+        for upstream in upstreams:
+            try:
+                future = _RACE_POOL.submit(worker, upstream)
+            except RuntimeError:
+                logger.warning("upstream race executor is shutting down; using sequential fallback for %s", qname)
+                break
+            future.add_done_callback(lambda _completed: _RACE_SLOTS.release())
+            submitted += 1
+
+        unscheduled = upstreams[submitted:]
+        # Submitted futures release their own slots on completion. Give back
+        # the reservations for tasks that could not be submitted.
+        for _ in unscheduled:
+            _RACE_SLOTS.release()
+
+        for _ in range(submitted):
             # Each transport enforces its own timeout, but don't rely on that
             # alone: a stuck worker must never hold the client's query.
             try:
@@ -729,6 +787,10 @@ class FilteringResolver:
                 return self._finish_upstream_response(request, resp, qname)
             logger.warning("upstream %s failed for %s (race mode): %s: %s", upstream, qname, type(exc).__name__, exc)
 
+        if unscheduled:
+            return self._forward_race_sequential(
+                request, payload, unscheduled, timeout, qname, variant, deadline, reason="executor unavailable"
+            )
         return self._upstream_failure_reply(request, qname, variant)
 
     def save_cache(self) -> None:
