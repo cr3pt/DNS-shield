@@ -28,9 +28,25 @@ from app.safe_search import find_safe_search_target
 
 logger = logging.getLogger("dnsshield.dns")
 
+def _race_pool_worker_limit() -> int:
+    """Keep the optional upstream race pool proportionate to the selected host profile."""
+    profile = os.environ.get("DNSSHIELD_PERFORMANCE_PROFILE", "balanced").strip().lower()
+    default = 4 if profile == "eco" else 8
+    raw = os.environ.get("DNSSHIELD_DNS_THREADS")
+    if raw is not None:
+        try:
+            return max(1, min(int(raw), 32))
+        except ValueError:
+            logger.warning("invalid DNSSHIELD_DNS_THREADS=%r; using race profile default", raw)
+    return default
+
+
 # Shared by all queries: race mode asks every upstream at once (the losers
-# finish in the background), prefetch refreshes popular cache entries.
-_RACE_POOL = ThreadPoolExecutor(max_workers=32, thread_name_prefix="dns-race")
+# finish in the background), prefetch refreshes popular cache entries. Both
+# executors are bounded at submission time, not just by worker count.
+_RACE_POOL_WORKERS = _race_pool_worker_limit()
+_RACE_POOL = ThreadPoolExecutor(max_workers=_RACE_POOL_WORKERS, thread_name_prefix="dns-race")
+_RACE_SLOTS = threading.BoundedSemaphore(_RACE_POOL_WORKERS * 4)
 _PREFETCH_POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="dns-prefetch")
 # Four active prefetch workers plus at most twelve queued refreshes. The
 # semaphore bounds ThreadPoolExecutor's otherwise unbounded work queue.
