@@ -928,6 +928,7 @@ def start_dot_server(
     key_path,
     address: str = "0.0.0.0",
     port: int = 853,
+    config_store=None,
 ) -> DNSServer:
     ssl_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ssl_context.load_cert_chain(certfile=str(cert_path), keyfile=str(key_path))
@@ -938,7 +939,11 @@ def start_dot_server(
         port=port,
         tcp=True,
         logger=QuietLogger(),
-        server=_make_dot_server_class(ssl_context),
+        server=_with_pool_size(
+            _make_dot_server_class(ssl_context),
+            _server_threads(config_store) if config_store is not None else DEFAULT_SERVER_THREADS,
+            _server_queue_per_thread() if config_store is not None else _SERVER_QUEUE_PER_THREAD,
+        ),
     )
     server.start_thread()
     logger.info("DoT server listening on %s:%d (tls)", address, port)
