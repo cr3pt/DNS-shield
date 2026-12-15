@@ -60,3 +60,10 @@ Porównuj te same nazwy, czas trwania, liczbę klientów i konfigurację upstrea
 - Gdy prefetch cache jest wyłączony (ustawienie domyślne), pełny przegląd cache w celu usuwania starych wpisów odbywa się co 30 sekund zamiast co 5 sekund. Czyszczenie usuwa dopiero wpisy poza okresem stale-grace, więc ten interwał nie zmienia odpowiedzi DNS ani TTL.
 - Gdy prefetch jest włączony, interwał dopasowuje się do połowy skonfigurowanego okna prefetch, maksymalnie 5 sekund, aby nie przegapić odświeżania popularnych wpisów.
 - Kolejka odświeżania cache jest ograniczona do 16 zadań łącznie (4 wykonywane i maksymalnie 12 oczekujących). Przy pełnej kolejce pozostałe wpisy są odkładane na kolejny cykl zamiast zużywać pamięć.
+
+
+## Ograniczony tryb upstream `race`
+
+Globalna pula zapytań `race` jest dopasowana do profilu: maksymalnie 8 wątków w `balanced` i 4 w `eco` (z uwzględnieniem `DNSSHIELD_DNS_THREADS`). Liczba zadań aktywnych i oczekujących jest ograniczona do czterokrotności liczby wątków.
+
+Gdy pula nie może zarezerwować miejsca dla wszystkich upstreamów danego zapytania, DNS-shield nie dokłada kolejnych zadań do kolejki. Próbuje wtedy **te same skonfigurowane upstreamy sekwencyjnie**, z zachowaniem całkowitego budżetu czasu zapytania i dotychczasowych zasad odpowiedzi/stale-cache. To może zwiększyć opóźnienie w chwili przeciążenia, ale zapobiega nieograniczonemu wzrostowi kolejki i nie pomija żadnego upstreama.
