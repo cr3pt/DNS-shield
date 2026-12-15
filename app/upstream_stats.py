@@ -143,13 +143,15 @@ class UpstreamStats:
         count = min(len(upstreams), _MAX_PROBES_PER_CYCLE)
         start = self._probe_cursor % len(upstreams)
         batch = [upstreams[(start + offset) % len(upstreams)] for offset in range(count)]
-        self._probe_cursor = (start + count) % len(upstreams)
 
         submitted = []
         for upstream in batch:
             if not self._submit_probe(upstream):
                 break
             submitted.append(upstream)
+        # Keep the cursor at the first unscheduled upstream when the probe
+        # queue is full, so a busy cycle does not skip entries indefinitely.
+        self._probe_cursor = (start + len(submitted)) % len(upstreams)
         return submitted
 
     def _probe_loop(self) -> None:
