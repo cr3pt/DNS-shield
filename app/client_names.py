@@ -19,7 +19,7 @@ logger = logging.getLogger("dnsshield.client_names")
 # How often the DHCP lease table is re-read for hostnames.
 _LEASE_REFRESH_SECONDS = 30.0
 _NAME_CACHE_MAX_ENTRIES = 8192
-_NAME_QUEUE_MAXSIZE = 1024
+_NAME_QUEUE_MAXSIZE = 256
 
 
 def _normalize_ip(client_ip: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
@@ -67,8 +67,8 @@ class ClientNameResolver:
         self._pending: set[str] = set()
         self._queue: queue.Queue[str] = queue.Queue(maxsize=_NAME_QUEUE_MAXSIZE)
         self._dropped = 0
-
-        threading.Thread(target=self._worker, name="client-name-resolver", daemon=True).start()
+        self._worker_start_lock = threading.Lock()
+        self._worker_started = False
 
     def _dhcp_enabled(self) -> bool:
         return bool(self._config.get("dns", "client_names_from_dhcp", default=True))
@@ -121,6 +121,7 @@ class ClientNameResolver:
         if not self._enabled() or client_ip in self._dhcp_snapshot():
             return
         now = time.time()
+        queued = False
         with self._lock:
             entry = self._cache.get(client_ip)
             if entry is not None:
@@ -135,12 +136,26 @@ class ClientNameResolver:
                 # A DNS query must never block behind a slow or unavailable
                 # PTR resolver. Saturated work is retried on a later query.
                 self._queue.put_nowait(client_ip)
+                queued = True
             except queue.Full:
                 self._pending.discard(client_ip)
                 self._dropped += 1
                 dropped = self._dropped
                 if dropped % 1000 == 1:
                     logger.warning("client-name queue full - dropped %d PTR lookup(s) so far", dropped)
+        if queued:
+            self._ensure_worker()
+
+    def _ensure_worker(self) -> None:
+        # Reverse lookups are disabled by default; don't keep an idle worker
+        # thread alive in every DNS process unless a PTR lookup is actually
+        # requested.
+        with self._worker_start_lock:
+            if self._worker_started:
+                return
+            worker = threading.Thread(target=self._worker, name="client-name-resolver", daemon=True)
+            worker.start()
+            self._worker_started = True
 
     def snapshot(self) -> dict[str, str]:
         names: dict[str, str] = {}
