@@ -53,3 +53,10 @@ python scripts/benchmark_dns.py --host 192.168.1.10 --qname example.com --durati
 Raport JSON zawiera odpowiedzi/s, p50/p95/p99, proporcję odpowiedzi, timeouty i rozkład RCODE. Domyślny tryb wielokrotnie pyta o tę samą nazwę, więc po pierwszym zapytaniu mierzy głównie ścieżkę cache. Opcja `--unique-subdomains` wysyła kolejne nazwy `<licznik>.<qname>` i nadaje się wyłącznie do domeny/strefy, którą kontrolujesz (np. z wildcard DNS).
 
 Porównuj te same nazwy, czas trwania, liczbę klientów i konfigurację upstream dla profili `balanced` i `eco`. Zapisz wyniki JSON i odczyty Wh z miernika energii w gniazdku. Sam skrypt nie mierzy poboru energii ani CPU serwera.
+
+
+## Mniejsze obciążenie pracą w tle
+
+- Gdy prefetch cache jest wyłączony (ustawienie domyślne), pełny przegląd cache w celu usuwania starych wpisów odbywa się co 30 sekund zamiast co 5 sekund. Czyszczenie usuwa dopiero wpisy poza okresem stale-grace, więc ten interwał nie zmienia odpowiedzi DNS ani TTL.
+- Gdy prefetch jest włączony, interwał dopasowuje się do połowy skonfigurowanego okna prefetch, maksymalnie 5 sekund, aby nie przegapić odświeżania popularnych wpisów.
+- Kolejka odświeżania cache jest ograniczona do 16 zadań łącznie (4 wykonywane i maksymalnie 12 oczekujących). Przy pełnej kolejce pozostałe wpisy są odkładane na kolejny cykl zamiast zużywać pamięć.
