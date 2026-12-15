@@ -24,3 +24,13 @@ Dostępne nadpisania do testów i ręcznego strojenia:
 - `DNSSHIELD_DNS_QUEUE_PER_THREAD`: liczba oczekujących żądań na wątek (1–128).
 
 Zmienne wymagają odtworzenia kontenera. Zmierz opóźnienia p95/p99, liczbę odrzuconych zapytań i zużycie energii na rzeczywistym obciążeniu przed wyborem profilu produkcyjnego. Same limity wątków nie są pomiarem oszczędności energii.
+
+
+## Mniej pracy w ścieżce pojedynczego zapytania
+
+- ACL, limiter zapytań i cache odczytują odpowiednie ustawienia DNS jako jedną sekcję konfiguracji, zamiast wielokrotnie blokować się na odczytach pojedynczych kluczy.
+- Ścieżka logowania odczytuje sekcję ustawień logowania raz; wyłączony syslog nie uruchamia wątku ani nie tworzy kolejki.
+- Kolejka zapisu statystyk ma rzeczywisty limit i używa nieblokującego, atomowego wstawiania. Po zapełnieniu wpis jest pomijany i licznik utraty rośnie; zapytanie DNS nie czeka na dysk.
+- Tryb SQLite WAL jest ustawiany podczas inicjalizacji bazy, a nie przy każdym krótkim połączeniu odczytowym. `synchronous=NORMAL` pozostaje ustawiane dla każdego połączenia.
+
+To ogranicza zbędne blokady i ryzyko nieograniczonego wzrostu kolejki. Nie zastępuje testu obciążeniowego ani pomiaru poboru energii.
