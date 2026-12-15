@@ -2,6 +2,7 @@
 # See the LICENSE file in the project root for full license terms.
 
 import random
+import threading
 
 from dnslib import CNAME, EDNS0, QTYPE, RCODE, RR, RRSIG, A, DNSRecord
 
@@ -383,3 +384,109 @@ def test_query_acl_reads_dns_settings_once(config_store, tmp_path):
 
     assert resolver._query_allowed("203.0.113.25") is False
     assert config.dns_reads == 1
+
+
+
+def test_cache_maintenance_interval_is_longer_when_prefetch_is_disabled(config_store):
+    assert dns_server.cache_maintenance_interval(config_store) == 30.0
+
+    config_store.mutate(
+        lambda d: d.setdefault("dns", {}).update(
+            {"cache_prefetch_enabled": True, "cache_prefetch_before_expiry_seconds": 10}
+        )
+    )
+    assert dns_server.cache_maintenance_interval(config_store) == 5.0
+
+    config_store.mutate(
+        lambda d: d.setdefault("dns", {}).update({"cache_prefetch_before_expiry_seconds": 2})
+    )
+    assert dns_server.cache_maintenance_interval(config_store) == 1.0
+
+
+def test_prefetch_submission_is_bounded_and_cancelled_jobs_are_unmarked(monkeypatch):
+    class _Cache:
+        def __init__(self):
+            self.marked = set()
+            self.cleared = set()
+
+        def mark_prefetching(self, key):
+            self.marked.add(key)
+
+        def clear_prefetching(self, key):
+            self.cleared.add(key)
+
+    class _Future:
+        def __init__(self):
+            self.callbacks = []
+            self._cancelled = False
+
+        def add_done_callback(self, callback):
+            self.callbacks.append(callback)
+
+        def cancelled(self):
+            return self._cancelled
+
+        def finish(self, cancelled=False):
+            self._cancelled = cancelled
+            for callback in self.callbacks:
+                callback(self)
+
+    class _Pool:
+        def __init__(self):
+            self.futures = []
+
+        def submit(self, _fn, _key):
+            future = _Future()
+            self.futures.append(future)
+            return future
+
+    cache = _Cache()
+    pool = _Pool()
+    resolver = type(
+        "_Resolver",
+        (),
+        {"_cache": cache, "_prefetch_one": lambda self, key: None},
+    )()
+    monkeypatch.setattr(dns_server, "_PREFETCH_POOL", pool)
+    monkeypatch.setattr(dns_server, "_PREFETCH_SLOTS", threading.BoundedSemaphore(2))
+
+    first = ("a.example.", 1, 1, "")
+    second = ("b.example.", 1, 1, "")
+    third = ("c.example.", 1, 1, "")
+    assert dns_server._submit_prefetch(resolver, first)
+    assert dns_server._submit_prefetch(resolver, second)
+    assert not dns_server._submit_prefetch(resolver, third)
+    assert cache.marked == {first, second}
+
+    # A queued job cancelled at shutdown must release both its capacity slot
+    # and its cache marker so a later maintenance tick can retry it.
+    pool.futures[0].finish(cancelled=True)
+    assert first in cache.cleared
+    assert dns_server._submit_prefetch(resolver, third)
+
+
+def test_prefetch_submit_failure_clears_marker_and_releases_slot(monkeypatch):
+    class _Cache:
+        marked = set()
+        cleared = set()
+
+        def mark_prefetching(self, key):
+            self.marked.add(key)
+
+        def clear_prefetching(self, key):
+            self.cleared.add(key)
+
+    class _Pool:
+        def submit(self, _fn, _key):
+            raise RuntimeError("executor is shutting down")
+
+    cache = _Cache()
+    resolver = type("_Resolver", (), {"_cache": cache, "_prefetch_one": lambda self, key: None})()
+    monkeypatch.setattr(dns_server, "_PREFETCH_POOL", _Pool())
+    monkeypatch.setattr(dns_server, "_PREFETCH_SLOTS", threading.BoundedSemaphore(1))
+    key = ("retry.example.", 1, 1, "")
+
+    assert not dns_server._submit_prefetch(resolver, key)
+    assert key in cache.cleared
+    # The slot was released despite the failed submission.
+    assert dns_server._PREFETCH_SLOTS.acquire(blocking=False)
