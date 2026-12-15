@@ -7,6 +7,7 @@ import logging
 import threading
 import time
 from collections import defaultdict, deque
+from concurrent.futures import ThreadPoolExecutor
 
 from dnslib import DNSRecord
 
@@ -15,6 +16,10 @@ from app import upstream as upstream_transport
 logger = logging.getLogger("dnsshield.upstream_stats")
 
 Sample = tuple[float, float, bool]
+_MAX_SAMPLES_PER_UPSTREAM = 1024
+_PROBE_WORKERS = 2
+_MAX_PENDING_PROBES = 16
+_MAX_PROBES_PER_CYCLE = 16
 
 
 class UpstreamStats:
@@ -23,8 +28,13 @@ class UpstreamStats:
         self._probe_domain = probe_domain
         self._probe_timeout = probe_timeout
         self._lock = threading.Lock()
-        self._samples: dict[str, deque[Sample]] = defaultdict(deque)
+        self._samples: dict[str, deque[Sample]] = defaultdict(
+            lambda: deque(maxlen=_MAX_SAMPLES_PER_UPSTREAM)
+        )
         self._stop_event = threading.Event()
+        self._probe_pool = ThreadPoolExecutor(max_workers=_PROBE_WORKERS, thread_name_prefix="upstream-probe")
+        self._probe_slots = threading.BoundedSemaphore(_MAX_PENDING_PROBES)
+        self._probe_cursor = 0
 
         threading.Thread(target=self._probe_loop, name="upstream-prober", daemon=True).start()
 
@@ -40,6 +50,8 @@ class UpstreamStats:
             dq.append((now, latency, success))
             while dq and dq[0][0] < cutoff:
                 dq.popleft()
+            if not dq:
+                self._samples.pop(upstream, None)
 
     def _entries(self, upstream: str) -> list[Sample]:
         cutoff = time.time() - self._window_seconds()
@@ -49,6 +61,9 @@ class UpstreamStats:
                 return []
             while dq and dq[0][0] < cutoff:
                 dq.popleft()
+            if not dq:
+                self._samples.pop(upstream, None)
+                return []
             return list(dq)
 
     def average_latency(self, upstream: str) -> float | None:
@@ -85,7 +100,9 @@ class UpstreamStats:
 
     def snapshot(self) -> dict[str, dict]:
         result = {}
-        for upstream in list(self._samples.keys()):
+        with self._lock:
+            upstreams = list(self._samples)
+        for upstream in upstreams:
             entries = self._entries(upstream)
             if not entries:
                 continue
@@ -103,12 +120,43 @@ class UpstreamStats:
             upstreams.update(rule.get("upstreams") or [])
         for group in self._config.get("client_groups", default=[]) or []:
             upstreams.update(group.get("upstreams") or [])
-        return [u for u in upstreams if not upstream_transport.is_disabled(u)]
+        return sorted(u for u in upstreams if not upstream_transport.is_disabled(u))
+
+    def _submit_probe(self, upstream: str) -> bool:
+        if not self._probe_slots.acquire(blocking=False):
+            return False
+        try:
+            future = self._probe_pool.submit(self._probe_one, upstream)
+        except RuntimeError:
+            self._probe_slots.release()
+            return False
+        future.add_done_callback(lambda _completed: self._probe_slots.release())
+        return True
+
+    def _probe_once(self) -> list[str]:
+        """Schedule one bounded, rotating batch of configured upstream probes."""
+        upstreams = self._all_configured_upstreams()
+        if not upstreams:
+            self._probe_cursor = 0
+            return []
+
+        count = min(len(upstreams), _MAX_PROBES_PER_CYCLE)
+        start = self._probe_cursor % len(upstreams)
+        batch = [upstreams[(start + offset) % len(upstreams)] for offset in range(count)]
+
+        submitted = []
+        for upstream in batch:
+            if not self._submit_probe(upstream):
+                break
+            submitted.append(upstream)
+        # Keep the cursor at the first unscheduled upstream when the probe
+        # queue is full, so a busy cycle does not skip entries indefinitely.
+        self._probe_cursor = (start + len(submitted)) % len(upstreams)
+        return submitted
 
     def _probe_loop(self) -> None:
         while not self._stop_event.wait(120):
-            for upstream in self._all_configured_upstreams():
-                threading.Thread(target=self._probe_one, args=(upstream,), daemon=True).start()
+            self._probe_once()
 
     def _probe_one(self, upstream: str) -> None:
         request = DNSRecord.question(self._probe_domain, qtype="A").pack()
@@ -122,3 +170,4 @@ class UpstreamStats:
 
     def stop(self) -> None:
         self._stop_event.set()
+        self._probe_pool.shutdown(wait=False, cancel_futures=True)

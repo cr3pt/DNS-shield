@@ -67,3 +67,11 @@ Porównuj te same nazwy, czas trwania, liczbę klientów i konfigurację upstrea
 Globalna pula zapytań `race` jest dopasowana do profilu: maksymalnie 8 wątków w `balanced` i 4 w `eco` (z uwzględnieniem `DNSSHIELD_DNS_THREADS`). Liczba zadań aktywnych i oczekujących jest ograniczona do czterokrotności liczby wątków.
 
 Gdy pula nie może zarezerwować miejsca dla wszystkich upstreamów danego zapytania, DNS-shield nie dokłada kolejnych zadań do kolejki. Próbuje wtedy **te same skonfigurowane upstreamy sekwencyjnie**, z zachowaniem całkowitego budżetu czasu zapytania i dotychczasowych zasad odpowiedzi/stale-cache. To może zwiększyć opóźnienie w chwili przeciążenia, ale zapobiega nieograniczonemu wzrostowi kolejki i nie pomija żadnego upstreama.
+
+
+## Ograniczone metadane i sondowanie upstreamów
+
+- Pomocnicza mapa statusów DNSSEC używana przez dashboard przechowuje maksymalnie 20 000 nazw. Wpisy są usuwane po TTL, a przy osiągnięciu limitu najdawniej używane wpisy ustępują miejsca nowym. Walidacja DNSSEC i odpowiedzi resolvera nie korzystają z tej mapy jako źródła zaufania — to wyłącznie statystyka/status.
+- Statusy DNSSEC są dodatkowo czyszczone razem z okresowym utrzymaniem cache.
+- Historia pomiarów upstreamów przechowuje maksymalnie 1024 najnowsze próbki na serwer, nadal z uwzględnieniem skonfigurowanego okna czasowego.
+- Sondy zdrowia upstreamów używają dwóch leniwie uruchamianych wątków i maksymalnie 16 zadań w locie. Sprawdzają do 16 serwerów na cykl 120 sekund, rotując listę; przy pełnej kolejce nie tworzą kolejnych wątków ani nie pomijają na stałe oczekujących serwerów.
