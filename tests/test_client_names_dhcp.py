@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: BSD-3-Clause AND LicenseRef-Commons-Clause
 # See the LICENSE file in the project root for full license terms.
 
+import threading
 import time
 
+from app import client_names as client_names_module
 from app.client_names import ClientNameResolver, _normalize_ip, _resolver_address
 from app.dhcp.leases import LeaseStore
 
@@ -94,3 +96,94 @@ def test_ipv6_ptr_lookup(monkeypatch):
     assert names._resolve("2001:db8::1") == "phone.lan"
     assert asked["qname"].endswith("ip6.arpa.")
     assert asked == {**asked, "host": "fd00::1", "port": 53, "ipv6": True}
+
+
+
+def test_ptr_lookup_queue_is_bounded_and_never_blocks_dns_touch(monkeypatch):
+    release = threading.Event()
+    monkeypatch.setattr(client_names_module, "_NAME_QUEUE_MAXSIZE", 2)
+    monkeypatch.setattr(ClientNameResolver, "_worker", lambda self: release.wait())
+    config = _Config(
+        {
+            "dns": {
+                "client_names_from_dhcp": False,
+                "resolve_client_names": True,
+                "client_name_resolver": "192.0.2.53",
+            }
+        }
+    )
+    names = ClientNameResolver(config)
+    try:
+        names.touch("192.0.2.1")
+        names.touch("192.0.2.2")
+        names.touch("192.0.2.3")
+
+        assert names._worker_started
+        assert names._queue.maxsize == 2
+        assert names._queue.qsize() == 2
+        assert names._pending == {"192.0.2.1", "192.0.2.2"}
+        assert names._dropped == 1
+    finally:
+        release.set()
+
+
+def test_ptr_name_cache_is_bounded_and_uses_lru_eviction(monkeypatch):
+    monkeypatch.setattr(client_names_module, "_NAME_CACHE_MAX_ENTRIES", 2)
+    config = _Config(
+        {
+            "dns": {
+                "client_names_from_dhcp": False,
+                "resolve_client_names": True,
+                "client_name_resolver": "192.0.2.53",
+            }
+        }
+    )
+    names = ClientNameResolver(config)
+
+    names._remember("192.0.2.1", "one.lan", 60)
+    names._remember("192.0.2.2", "two.lan", 60)
+    assert names.get("192.0.2.1") == "one.lan"
+    names._remember("192.0.2.3", "three.lan", 60)
+
+    assert names.get("192.0.2.2") is None
+    assert names.get("192.0.2.1") == "one.lan"
+    assert names.get("192.0.2.3") == "three.lan"
+    assert len(names._cache) == 2
+
+
+def test_expired_ptr_names_are_not_returned_or_included_in_snapshot():
+    config = _Config(
+        {
+            "dns": {
+                "client_names_from_dhcp": False,
+                "resolve_client_names": True,
+                "client_name_resolver": "192.0.2.53",
+            }
+        }
+    )
+    names = ClientNameResolver(config)
+    names._remember("192.0.2.1", "expired.lan", -1)
+
+    assert names.get("192.0.2.1") is None
+    assert names.snapshot() == {}
+    assert not names._cache
+
+
+
+def test_ptr_worker_is_lazy_and_skips_dhcp_known_clients(tmp_path):
+    config = _Config(
+        {
+            "dns": {
+                "client_names_from_dhcp": True,
+                "resolve_client_names": True,
+                "client_name_resolver": "192.0.2.53",
+            },
+            "dhcp": {"scopes": []},
+        }
+    )
+    _store(tmp_path)
+    names = ClientNameResolver(config, leases_db=tmp_path / "dhcp_leases.db")
+
+    assert not names._worker_started
+    names.touch("192.168.1.50")
+    assert not names._worker_started  # already named by the DHCP lease

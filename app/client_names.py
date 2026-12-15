@@ -9,6 +9,7 @@ import queue
 import sqlite3
 import threading
 import time
+from collections import OrderedDict
 from pathlib import Path
 
 from dnslib import QTYPE, DNSRecord
@@ -17,6 +18,8 @@ logger = logging.getLogger("dnsshield.client_names")
 
 # How often the DHCP lease table is re-read for hostnames.
 _LEASE_REFRESH_SECONDS = 30.0
+_NAME_CACHE_MAX_ENTRIES = 8192
+_NAME_QUEUE_MAXSIZE = 256
 
 
 def _normalize_ip(client_ip: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
@@ -60,11 +63,12 @@ class ClientNameResolver:
         self._dhcp_version = None
 
         self._lock = threading.Lock()
-        self._cache: dict[str, tuple[str | None, float]] = {}
+        self._cache: OrderedDict[str, tuple[str | None, float]] = OrderedDict()
         self._pending: set[str] = set()
-        self._queue: queue.Queue[str] = queue.Queue()
-
-        threading.Thread(target=self._worker, name="client-name-resolver", daemon=True).start()
+        self._queue: queue.Queue[str] = queue.Queue(maxsize=_NAME_QUEUE_MAXSIZE)
+        self._dropped = 0
+        self._worker_start_lock = threading.Lock()
+        self._worker_started = False
 
     def _dhcp_enabled(self) -> bool:
         return bool(self._config.get("dns", "client_names_from_dhcp", default=True))
@@ -116,19 +120,51 @@ class ClientNameResolver:
     def touch(self, client_ip: str) -> None:
         if not self._enabled() or client_ip in self._dhcp_snapshot():
             return
+        now = time.time()
+        queued = False
         with self._lock:
             entry = self._cache.get(client_ip)
-            if entry is not None and entry[1] > time.time():
-                return
+            if entry is not None:
+                if entry[1] > now:
+                    self._cache.move_to_end(client_ip)
+                    return
+                del self._cache[client_ip]
             if client_ip in self._pending:
                 return
             self._pending.add(client_ip)
-        self._queue.put(client_ip)
+            try:
+                # A DNS query must never block behind a slow or unavailable
+                # PTR resolver. Saturated work is retried on a later query.
+                self._queue.put_nowait(client_ip)
+                queued = True
+            except queue.Full:
+                self._pending.discard(client_ip)
+                self._dropped += 1
+                dropped = self._dropped
+                if dropped % 1000 == 1:
+                    logger.warning("client-name queue full - dropped %d PTR lookup(s) so far", dropped)
+        if queued:
+            self._ensure_worker()
+
+    def _ensure_worker(self) -> None:
+        # Reverse lookups are disabled by default; don't keep an idle worker
+        # thread alive in every DNS process unless a PTR lookup is actually
+        # requested.
+        with self._worker_start_lock:
+            if self._worker_started:
+                return
+            worker = threading.Thread(target=self._worker, name="client-name-resolver", daemon=True)
+            worker.start()
+            self._worker_started = True
 
     def snapshot(self) -> dict[str, str]:
         names: dict[str, str] = {}
         if self._enabled():
+            now = time.time()
             with self._lock:
+                expired = [ip for ip, (_name, expires_at) in self._cache.items() if expires_at <= now]
+                for ip in expired:
+                    del self._cache[ip]
                 names = {ip: name for ip, (name, _) in self._cache.items() if name}
         names.update(self._dhcp_snapshot())
         return names
@@ -139,19 +175,41 @@ class ClientNameResolver:
             return name
         if not self._enabled():
             return None
+        now = time.time()
         with self._lock:
             entry = self._cache.get(client_ip)
-        return entry[0] if entry else None
+            if entry is None:
+                return None
+            if entry[1] <= now:
+                del self._cache[client_ip]
+                return None
+            self._cache.move_to_end(client_ip)
+            return entry[0]
+
+    def _remember(self, client_ip: str, name: str | None, ttl: float) -> None:
+        with self._lock:
+            self._cache[client_ip] = (name, time.time() + ttl)
+            self._cache.move_to_end(client_ip)
+            self._pending.discard(client_ip)
+            while len(self._cache) > _NAME_CACHE_MAX_ENTRIES:
+                self._cache.popitem(last=False)
 
     def _worker(self) -> None:
         while True:
             client_ip = self._queue.get()
-            name = self._resolve(client_ip)
-            cache_ttl = float(self._config.get("dns", "client_name_cache_seconds", default=3600))
-            ttl = cache_ttl if name else self._negative_ttl
-            with self._lock:
-                self._cache[client_ip] = (name, time.time() + ttl)
-                self._pending.discard(client_ip)
+            name = None
+            ttl = self._negative_ttl
+            try:
+                name = self._resolve(client_ip)
+                if name:
+                    ttl = float(self._config.get("dns", "client_name_cache_seconds", default=3600))
+            except Exception:
+                logger.exception("client-name lookup worker failed for %s", client_ip)
+                name = None
+                ttl = self._negative_ttl
+            finally:
+                self._remember(client_ip, name, ttl)
+                self._queue.task_done()
 
     def _resolve(self, client_ip: str) -> str | None:
         resolver = self._config.get("dns", "client_name_resolver", default="")
