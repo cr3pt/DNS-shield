@@ -364,3 +364,22 @@ def test_dns_rebinding_blocked_by_default(config_store, tmp_path, monkeypatch):
 
     assert response.header.rcode == RCODE.NXDOMAIN
     assert not any(rr.rtype == QTYPE.A for rr in response.rr)
+
+
+
+def test_query_acl_reads_dns_settings_once(config_store, tmp_path):
+    class _CountingConfig:
+        def __init__(self, wrapped):
+            self.wrapped = wrapped
+            self.dns_reads = 0
+
+        def get(self, *keys, default=None):
+            if keys == ("dns",):
+                self.dns_reads += 1
+            return self.wrapped.get(*keys, default=default)
+
+    config = _CountingConfig(config_store)
+    resolver = FilteringResolver(None, None, config)
+
+    assert resolver._query_allowed("203.0.113.25") is False
+    assert config.dns_reads == 1
