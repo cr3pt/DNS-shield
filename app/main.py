@@ -25,7 +25,13 @@ from app.config import ConfigStore
 from app.dhcp.rogue_detector import RogueDhcpDetector
 from app.dhcp.server import DhcpServer
 from app.dns_cache import DNSCache
-from app.dns_server import build_resolver, performance_pool_limits, reuse_port_supported, start_dns_servers, start_dot_server
+from app.dns_server import (
+    build_resolver,
+    performance_pool_limits,
+    reuse_port_supported,
+    start_dns_servers,
+    start_dot_server,
+)
 from app.dnssec import DnssecCache
 from app.enrichment_store import EnrichmentStore
 from app.graph import ClientDomainGraph
