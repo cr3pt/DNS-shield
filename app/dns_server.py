@@ -253,7 +253,10 @@ class FilteringResolver:
         return response
 
     def _query_allowed(self, client_ip: str) -> bool:
-        if not self._config.get("dns", "query_acl_enabled", default=True):
+        # Read the ACL switch and extra networks from one stable config
+        # section; this runs for every DNS query.
+        dns_config = self._config.get("dns", default={}) or {}
+        if not dns_config.get("query_acl_enabled", True):
             return True
         try:
             addr = ipaddress.ip_address(client_ip)
@@ -261,7 +264,7 @@ class FilteringResolver:
             return True
         if any(addr in net for net in _TRUSTED_QUERY_NETWORKS):
             return True
-        extra = self._config.get("dns", "query_acl_extra_networks", default=[]) or []
+        extra = dns_config.get("query_acl_extra_networks", []) or []
         return any(ip_matches(client_ip, pattern) for pattern in extra)
 
     def _is_rebinding_candidate(self, qname: str, candidate_ip: str) -> bool:

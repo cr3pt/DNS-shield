@@ -9,8 +9,12 @@ from app.rate_limit import ClientRateLimiter
 class _Config:
     def __init__(self, **dns):
         self.dns = dns
+        self.calls = 0
 
     def get(self, *keys, default=None):
+        self.calls += 1
+        if keys[0] == "dns" and len(keys) == 1:
+            return self.dns
         if keys[0] == "dns" and len(keys) == 2:
             return self.dns.get(keys[1], default)
         return default
@@ -81,3 +85,12 @@ def test_settings_reject_bad_exempt(config_store, tmp_path):
     assert response.status_code == 200
     assert config_store.get("dns", "rate_limit_exempt") == ["10.0.0.0/8"]
     assert client.patch("/api/settings/dns", json={"rate_limit_qps": -1}).status_code == 422
+
+
+
+def test_allow_reads_dns_config_once_per_query():
+    config = _Config(rate_limit_qps=10, rate_limit_burst=10)
+    limiter = ClientRateLimiter(config, clock=_Clock())
+
+    assert limiter.allow("192.168.1.25")
+    assert config.calls == 1

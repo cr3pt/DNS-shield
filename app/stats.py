@@ -71,12 +71,11 @@ class Stats:
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
         self._config = config_store
         self._flush_interval = flush_interval
-        self._queue: (
-            queue.Queue[tuple[float, str, str, str, int, str | None, str | None, str | None, str | None]]
-        ) = queue.Queue()
+        self._queue: queue.Queue[tuple] = queue.Queue(maxsize=_MAX_QUEUE)
         self._started_at = time.time()
         self._stop_event = threading.Event()
         self._dropped = 0
+        self._drop_lock = threading.Lock()
         self.syslog = SyslogForwarder(config_store)
 
         self._init_schema()
@@ -89,13 +88,17 @@ class Stats:
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self._db_path, timeout=10)
-        conn.execute("PRAGMA journal_mode=WAL")
+        # WAL mode is persistent in the database; setting it on every
+        # dashboard/read connection needlessly acquires SQLite locks.
         conn.execute("PRAGMA synchronous=NORMAL")
         return conn
 
     def _init_schema(self) -> None:
         conn = self._connect()
         try:
+            # WAL mode persists in the database, so set it during
+            # initialization rather than on every short-lived read connection.
+            conn.execute("PRAGMA journal_mode=WAL")
             conn.executescript(SCHEMA)
             columns = {row[1] for row in conn.execute("PRAGMA table_info(queries)")}
             if "reason" not in columns:
@@ -164,34 +167,39 @@ class Stats:
         self.syslog.submit(
             {"ts": now, "client": client_ip, "domain": qname, "qtype": qtype, "blocked": blocked, "reason": reason}
         )
-        if self._queue.qsize() >= _MAX_QUEUE:
-            # The writer is far behind (or the disk is gone): drop rather than
-            # let memory grow until the process is killed.
-            self._dropped += 1
-            if self._dropped % 10000 == 1:
-                logger.warning("query log queue full - dropped %d row(s) so far", self._dropped)
-            return
-        self._queue.put(
-            (
-                now,
-                qname,
-                qtype,
-                client_ip,
-                int(blocked),
-                reason,
-                answer_ip,
-                alert_rule,
-                typosquat_match,
-                rebinding_ip,
-                local_tld_match,
-            )
+        row = (
+            now,
+            qname,
+            qtype,
+            client_ip,
+            int(blocked),
+            reason,
+            answer_ip,
+            alert_rule,
+            typosquat_match,
+            rebinding_ip,
+            local_tld_match,
         )
+        try:
+            # put_nowait is atomic with respect to the queue's capacity;
+            # qsize() followed by put() could overfill under concurrent DNS
+            # workers and allowed the supposedly bounded queue to grow.
+            self._queue.put_nowait(row)
+        except queue.Full:
+            with self._drop_lock:
+                self._dropped += 1
+                dropped = self._dropped
+            if dropped % 10000 == 1:
+                logger.warning("query log queue full - dropped %d row(s) so far", dropped)
 
     def _is_ignored(self, qname: str, client_ip: str) -> bool:
-        ignored_domains = self._config.get("logging", "ignored_domains", default=[]) or []
+        # Read one stable copy-on-write section so a single DNS query cannot
+        # mix logging settings from two config versions, and only lock once.
+        logging_config = self._config.get("logging", default={}) or {}
+        ignored_domains = logging_config.get("ignored_domains", []) or []
         if any(qname == d or qname.endswith("." + d) for d in ignored_domains):
             return True
-        ignored_clients = self._config.get("logging", "ignored_clients", default=[]) or []
+        ignored_clients = logging_config.get("ignored_clients", []) or []
         if any(ip_matches(client_ip, pattern) for pattern in ignored_clients):
             return True
         return matches_domain_or_parent(qname, protected_hostnames(self._config))

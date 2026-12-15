@@ -60,8 +60,22 @@ class ClientRateLimiter:
         return any(ip_matches(client_ip, pattern) for pattern in exempt)
 
     def allow(self, client_ip: str) -> bool:
-        qps, burst = self._settings()
-        if qps <= 0 or self._exempt(client_ip):
+        # ConfigStore swaps whole sections on writes. Keeping one section
+        # reference gives this decision a consistent view with one lock.
+        dns_config = self._config.get("dns", default={}) or {}
+        qps = float(dns_config.get("rate_limit_qps", 0) or 0)
+        if qps <= 0:
+            return True
+        burst = float(dns_config.get("rate_limit_burst", 0) or 0)
+        if burst <= 0:
+            burst = max(qps * 2, 20.0)
+        try:
+            if ipaddress.ip_address(client_ip).is_loopback:
+                return True
+        except ValueError:
+            return True
+        exempt = dns_config.get("rate_limit_exempt", []) or []
+        if any(ip_matches(client_ip, pattern) for pattern in exempt):
             return True
         now = self._clock()
         with self._lock:
