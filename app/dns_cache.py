@@ -42,10 +42,23 @@ class DNSCache:
             self._load()
 
     def _enabled(self) -> bool:
-        if self._config.get("dns", "cache_generation", default=0) != self._generation:
-            # Another process asked every cache to be flushed.
-            self.clear()
-        return bool(self._config.get("dns", "cache_enabled", default=True))
+        # The config is copy-on-write, so one section read is a consistent
+        # snapshot and avoids taking ConfigStore's lock twice on every hit.
+        dns_config = self._config.get("dns", default={}) or {}
+        if not isinstance(dns_config, dict):
+            dns_config = {}
+        generation = dns_config.get("cache_generation", 0)
+        if generation != self._generation:
+            # Another process asked every cache to be flushed. Re-read the
+            # generation under the cache lock to avoid applying a stale value
+            # if two config reloads race with DNS queries.
+            with self._lock:
+                current_generation = self._config.get("dns", "cache_generation", default=0)
+                if current_generation != self._generation:
+                    self._store.clear()
+                    self._prefetch_inflight.clear()
+                    self._generation = current_generation
+        return bool(dns_config.get("cache_enabled", True))
 
     def sync_generation(self) -> None:
         self._generation = self._config.get("dns", "cache_generation", default=0)
