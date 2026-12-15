@@ -79,7 +79,7 @@ Gdy pula nie może zarezerwować miejsca dla wszystkich upstreamów danego zapyt
 
 ## PTR lookup nazw klientów
 
-- Opcjonalne reverse-DNS nazwy klientów używa kolejki o maksymalnej pojemności 256 oczekujących adresów oraz cache LRU do 8192 wpisów.
+- Opcjonalne wyszukiwanie nazw klientów przez reverse DNS używa kolejki o maksymalnej pojemności 256 oczekujących adresów oraz cache LRU do 8192 wpisów.
 - Gdy PTR resolver jest wolny lub kolejka jest pełna, nowy lookup jest pomijany bez blokowania odpowiedzi DNS. Adres nie trafia do trwałej listy oczekujących i może zostać ponowiony przy następnym zapytaniu klienta.
 - Wygasłe nazwy nie są zwracane ani pokazywane w snapshotach dashboardu; nieudane lookupy nadal korzystają z krótszego negative TTL.
 - Wątek PTR jest uruchamiany leniwie dopiero przy pierwszym rzeczywistym lookupie. Przy domyślnie wyłączonym reverse DNS nie powstaje dodatkowy wątek w każdym procesie DNS.
