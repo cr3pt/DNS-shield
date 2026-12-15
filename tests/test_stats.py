@@ -110,7 +110,23 @@ def test_writer_survives_database_errors_and_retries(config_store, tmp_path, mon
 def test_record_drops_when_queue_is_full(config_store, tmp_path, monkeypatch):
     from app import stats as stats_module
 
-    monkeypatch.setattr(stats_module, "_MAX_QUEUE", 0)
+    # Keep the writer parked so the single queue slot stays occupied.
+    monkeypatch.setattr(stats_module, "_MAX_QUEUE", 1)
+    monkeypatch.setattr(stats_module.Stats, "_writer_loop", lambda self: None)
     stats = stats_module.Stats(tmp_path / "stats_full.db", config_store)
+    stats._queue.put_nowait(("already queued",))
+
     stats.record("full.example.com", False, "192.168.1.5", "A")
+
+    assert stats._queue.maxsize == 1
+    assert stats._queue.full()
     assert stats._dropped == 1
+
+
+def test_stats_database_stays_in_wal_mode_for_read_connections(config_store, tmp_path):
+    stats = Stats(tmp_path / "stats_wal.db", config_store)
+    conn = stats._connect()
+    try:
+        assert conn.execute("PRAGMA journal_mode").fetchone()[0].lower() == "wal"
+    finally:
+        conn.close()
