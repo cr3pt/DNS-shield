@@ -799,6 +799,10 @@ class FilteringResolver:
             self._cache.save()
 
     def maintain_cache(self) -> None:
+        # DNSSEC status is a bounded dashboard hint, but still prune expired
+        # records periodically even when DNS answer caching is disabled.
+        if self._dnssec_cache is not None:
+            self._dnssec_cache.clear_expired()
         if self._cache is None:
             return
         grace = float(self._config.get("dns", "cache_stale_grace_seconds", default=3600))
@@ -1149,7 +1153,7 @@ def start_dns_servers(
         server.start_thread()
     logger.info("DNS server listening on %s:%d (udp+tcp)%s", address, port, " [SO_REUSEPORT]" if reuse_port else "")
 
-    if cache is not None:
+    if cache is not None or dnssec_cache is not None:
         start_cache_maintenance(resolver)
 
     return servers
