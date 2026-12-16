@@ -646,6 +646,8 @@ class BlocklistManager:
             exact, nets, source = self._answer_ip_exact, self._answer_ip_nets, self._answer_ip_source
         if ip in exact:
             return source.get(ip, ip)
+        if not nets:
+            return None
         try:
             addr = ipaddress.ip_address(ip)
         except ValueError:
