@@ -611,12 +611,15 @@ class BlocklistManager:
         hit = self._group_cache.get(client_ip)
         if hit is not None and hit[0] == version and hit[1] > now:
             return hit[2]
-        group = best_matching_group(
-            self._config.get("client_groups", default=[]) or [],
-            client_ip,
-            mac=self.mac_for(client_ip),
-            hostname=self._client_hostname(client_ip),
-        )
+        groups = self._config.get("client_groups", default=[]) or []
+        group = None
+        if groups:
+            group = best_matching_group(
+                groups,
+                client_ip,
+                mac=self.mac_for(client_ip),
+                hostname=self._client_hostname(client_ip),
+            )
         if version is not None:
             if len(self._group_cache) >= _GROUP_CACHE_MAX:
                 self._group_cache.clear()
