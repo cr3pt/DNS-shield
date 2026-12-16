@@ -99,3 +99,8 @@ Return immediately for empty domain sets and walk successive suffixes with strin
 ### Stage 10: client IP/CIDR pattern parsing
 
 Reuse parsed IP addresses and CIDR patterns across matching and specificity calculation with a process-local LRU cache capped at 2048 entries. Cache only pattern parsing, never policy decisions; group ordering, invalid-pattern fallback and IPv4/IPv6 matching remain unchanged. No performance or energy gains have been measured.
+
+
+### Stage 10: answer IP checks without CIDR rules
+
+After checking exact blocked answer IPs, skip address parsing only when the captured network list is empty. The snapshot lock, exact-match precedence and all configured CIDR checks are unchanged. No performance gains have been measured.
