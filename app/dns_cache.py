@@ -92,14 +92,22 @@ class DNSCache:
 
     def _reply(self, request: DNSRecord, answers: list[RR], negative: Negative | None, ttl: int) -> DNSRecord:
         reply = request.reply(aa=0)
-        for rr in self._matching_answers(request, answers):
+        wants_dnssec = self._wants_dnssec(request)
+        original = request.q.qname
+        original_normalized = str(original).rstrip(".").lower()
+        for rr in answers:
+            if not wants_dnssec and rr.rtype in _DNSSEC_RTYPES:
+                continue
+            rname = original if str(rr.rname).rstrip(".").lower() == original_normalized else rr.rname
             reply.add_answer(
-                RR(self._match_case(request, rr.rname), rr.rtype, rclass=rr.rclass, ttl=ttl, rdata=rr.rdata)
+                RR(rname, rr.rtype, rclass=rr.rclass, ttl=ttl, rdata=rr.rdata)
             )
         if negative is not None:
             rcode, authority = negative
             reply.header.rcode = rcode
-            for rr in self._matching_answers(request, authority):
+            for rr in authority:
+                if not wants_dnssec and rr.rtype in _DNSSEC_RTYPES:
+                    continue
                 reply.add_auth(RR(rr.rname, rr.rtype, rclass=rr.rclass, ttl=min(ttl, rr.ttl), rdata=rr.rdata))
         return reply
 
