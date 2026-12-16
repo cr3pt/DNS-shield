@@ -257,6 +257,10 @@ class DNSCache:
         if not isinstance(saved, dict) or saved.get("version") != _PERSIST_VERSION:
             return
 
+        max_entries = max(0, int(self._config.get("dns", "cache_max_entries", default=10000)))
+        if not max_entries:
+            return
+
         now = time.time()
         with self._lock:
             for entry in saved.get("entries", []):
@@ -273,6 +277,8 @@ class DNSCache:
                 if expires_at > now and (answers or negative is not None):
                     key = (str(qname), int(qtype), int(qclass), str(variant))
                     self._store[key] = (expires_at, answers, hits, negative)
+                    while len(self._store) > max_entries:
+                        self._store.popitem(last=False)
 
     def save(self) -> None:
         if self._persist_path is None:
