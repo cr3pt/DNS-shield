@@ -540,30 +540,34 @@ class BlocklistManager:
 
     @staticmethod
     def _find_match(qname: str, domain_set: frozenset[str]) -> str | None:
-        if qname in domain_set:
-            return qname
-        labels = qname.split(".")
-        for i in range(1, len(labels)):
-            candidate = ".".join(labels[i:])
+        if not domain_set:
+            return None
+        candidate = qname
+        while True:
             if candidate in domain_set:
                 return candidate
-        return None
+            dot = candidate.find(".")
+            if dot < 0:
+                return None
+            candidate = candidate[dot + 1:]
 
     @staticmethod
     def _find_block_match(qname: str, domain_set: frozenset[str], carve_outs: dict[str, frozenset[str]]) -> str | None:
         """Like _find_match, but skips a blocked entry whose own list excepts
         the subdomain being asked for (||example.com^ + @@||sub.example.com^),
         and keeps looking at less specific entries from other lists."""
-        labels = qname.split(".")
-        for i in range(len(labels)):
-            candidate = ".".join(labels[i:])
-            if candidate not in domain_set:
-                continue
-            excepted = carve_outs.get(candidate)
-            if excepted and any(qname == e or qname.endswith("." + e) for e in excepted):
-                continue
-            return candidate
-        return None
+        if not domain_set:
+            return None
+        candidate = qname
+        while True:
+            if candidate in domain_set:
+                excepted = carve_outs.get(candidate)
+                if not excepted or not any(qname == e or qname.endswith("." + e) for e in excepted):
+                    return candidate
+            dot = candidate.find(".")
+            if dot < 0:
+                return None
+            candidate = candidate[dot + 1:]
 
     def _needs_mac_lookup(self) -> bool:
         version = getattr(self._config, "version", None)
