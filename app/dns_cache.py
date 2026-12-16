@@ -208,9 +208,11 @@ class DNSCache:
                 self._prefetch_inflight.discard(key)
 
     def stats(self) -> dict:
+        # Generation synchronization may itself acquire the cache lock.
+        enabled = self._enabled()
         with self._lock:
             return {
-                "enabled": self._enabled(),
+                "enabled": enabled,
                 "entries": len(self._store),
                 "hits": self._hits,
                 "misses": self._misses,
