@@ -89,3 +89,8 @@ Gdy pula nie może zarezerwować miejsca dla wszystkich upstreamów danego zapyt
 
 - Poller `/proc/net/arp` nie uruchamia się przy starcie każdego procesu DNS. `BlocklistManager` sprawdza MAC tylko wtedy, gdy aktywna konfiguracja zawiera wzorce `mac:` w grupach klientów albo na liście zablokowanych klientów.
 - Po dodaniu reguły MAC w trakcie działania pierwsze zapytanie, które jej potrzebuje, uruchamia odczyt tabeli i okresowe odświeżanie. Zmiany konfiguracji są wykrywane po wersji `ConfigStore`.
+
+
+### Stage 10: blocklist suffix matching
+
+Return immediately for empty domain sets and walk successive suffixes with string search and slicing instead of splitting labels and repeatedly joining lists. Preserve exact-first matching, label boundaries, and source carve-out fallback. Regression coverage is in `tests/test_blocklist_suffix_matching.py`. No performance or energy gains have been measured.
