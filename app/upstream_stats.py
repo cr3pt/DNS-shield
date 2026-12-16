@@ -67,8 +67,13 @@ class UpstreamStats:
             return list(dq)
 
     def average_latency(self, upstream: str) -> float | None:
-        oks = [lat for _, lat, ok in self._entries(upstream) if ok]
-        return sum(oks) / len(oks) if oks else None
+        total = 0.0
+        count = 0
+        for _, latency, ok in self._entries(upstream):
+            if ok:
+                total += latency
+                count += 1
+        return total / count if count else None
 
     def stability_penalty(self, upstream: str) -> float | None:
         entries = self._entries(upstream)
