@@ -981,8 +981,10 @@ class _BoundedPoolMixIn:
         except Exception:
             self.handle_error(request, client_address)
         finally:
-            self.shutdown_request(request)
-            slots.release()
+            try:
+                self.shutdown_request(request)
+            finally:
+                slots.release()
 
     def server_close(self):
         super().server_close()
