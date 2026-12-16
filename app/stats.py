@@ -238,8 +238,8 @@ class Stats:
     @staticmethod
     def _hourly_counts(rows: list[tuple]) -> list[tuple]:
         counts: dict[tuple, int] = {}
-        for ts, domain, qtype, client, blocked, reason, *_ in rows:
-            key = (int(ts // 3600), client, domain, qtype, blocked, reason or "")
+        for row in rows:
+            key = (int(row[0] // 3600), row[3], row[1], row[2], row[4], row[5] or "")
             counts[key] = counts.get(key, 0) + 1
         return [key + (count,) for key, count in counts.items()]
 
