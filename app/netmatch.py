@@ -49,9 +49,10 @@ def _hostname_matches(hostname: str | None, pattern_host: str) -> bool:
 
 
 def client_matches(client_ip: str, pattern: str, mac: str | None = None, hostname: str | None = None) -> bool:
-    if pattern.lower().startswith("mac:"):
+    lowered = pattern.lower()
+    if lowered.startswith("mac:"):
         return _mac_matches(mac, pattern[4:])
-    if pattern.lower().startswith("host:"):
+    if lowered.startswith("host:"):
         return _hostname_matches(hostname, pattern[5:])
     return ip_matches(client_ip, pattern)
 
