@@ -5,13 +5,28 @@ from __future__ import annotations
 
 import ipaddress
 import re
+from functools import lru_cache
+
+
+@lru_cache(maxsize=2048)
+def _parse_ip_pattern(pattern: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | ipaddress.IPv4Network | ipaddress.IPv6Network | None:
+    try:
+        if "/" in pattern:
+            return ipaddress.ip_network(pattern, strict=False)
+        return ipaddress.ip_address(pattern)
+    except ValueError:
+        return None
 
 
 def ip_matches(client_ip: str, pattern: str) -> bool:
+    parsed = _parse_ip_pattern(pattern)
+    if parsed is None:
+        return client_ip == pattern
     try:
+        address = ipaddress.ip_address(client_ip)
         if "/" in pattern:
-            return ipaddress.ip_address(client_ip) in ipaddress.ip_network(pattern, strict=False)
-        return ipaddress.ip_address(client_ip) == ipaddress.ip_address(pattern)
+            return address in parsed
+        return address == parsed
     except ValueError:
         return client_ip == pattern
 
@@ -89,12 +104,13 @@ def pattern_specificity(pattern: str) -> tuple[int, int]:
             return (2, len(host) - 2)
         return (3, 0)
     try:
+        parsed = _parse_ip_pattern(pattern)
+        if parsed is None:
+            return (3, 0)
         if "/" in pattern:
-            network = ipaddress.ip_network(pattern, strict=False)
-            if network.prefixlen == network.max_prefixlen:
+            if parsed.prefixlen == parsed.max_prefixlen:
                 return (5, 0)
-            return (1, network.prefixlen)
-        ipaddress.ip_address(pattern)
+            return (1, parsed.prefixlen)
         return (5, 0)
     except ValueError:
         return (3, 0)
