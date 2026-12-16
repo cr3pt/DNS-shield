@@ -970,10 +970,20 @@ class _BoundedPoolMixIn:
             self.shutdown_request(request)
             return
         try:
-            executor.submit(self._handle_pooled, request, client_address, slots)
+            future = executor.submit(self._handle_pooled, request, client_address, slots)
+            future.add_done_callback(
+                lambda done: self._cleanup_cancelled_request(done, request, slots)
+            )
         except RuntimeError:  # shutting down
             slots.release()
             self.shutdown_request(request)
+
+    def _cleanup_cancelled_request(self, future, request, slots) -> None:
+        if future.cancelled():
+            try:
+                self.shutdown_request(request)
+            finally:
+                slots.release()
 
     def _handle_pooled(self, request, client_address, slots) -> None:
         try:
