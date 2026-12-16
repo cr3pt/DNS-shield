@@ -224,9 +224,15 @@ class Stats:
     @staticmethod
     def _client_spans(rows: list[tuple]) -> list[tuple]:
         spans: dict[str, tuple[float, float]] = {}
-        for ts, _domain, _qtype, client, *_ in rows:
-            first, last = spans.get(client, (ts, ts))
-            spans[client] = (min(first, ts), max(last, ts))
+        for row in rows:
+            ts, client = row[0], row[3]
+            span = spans.get(client)
+            if span is None:
+                spans[client] = (ts, ts)
+            elif ts < span[0]:
+                spans[client] = (ts, span[1])
+            elif ts > span[1]:
+                spans[client] = (span[0], ts)
         return [(client, first, last) for client, (first, last) in spans.items()]
 
     @staticmethod
