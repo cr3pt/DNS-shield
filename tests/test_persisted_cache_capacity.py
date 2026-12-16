@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: BSD-3-Clause AND LicenseRef-Commons-Clause
-from dnslib import A, RR, DNSRecord
+from dnslib import RR, A, DNSRecord
 
 from app.dns_cache import DNSCache
 
