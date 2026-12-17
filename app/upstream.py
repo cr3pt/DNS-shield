@@ -77,13 +77,16 @@ def _question_of(packet: bytes) -> tuple[str, int, int] | None:
 
 
 def _check_response(query: bytes, resp: bytes) -> str:
+    return _check_response_question(query, resp, _question_of(query))
+
+
+def _check_response_question(query: bytes, resp: bytes, sent: tuple[str, int, int] | None) -> str:
     """Return "ok", "case" (same question but different letter case - the
     upstream doesn't preserve 0x20 randomization) or "mismatch"."""
     if len(resp) < 12 or resp[:2] != query[:2]:
         return "mismatch"
     if not resp[2] & 0x80:  # QR bit: must be a response
         return "mismatch"
-    sent = _question_of(query)
     got = _question_of(resp)
     if sent is None or got is None:
         return "mismatch"
@@ -104,6 +107,7 @@ def _forward_plain(data: bytes, upstream: str, timeout: float) -> bytes:
     original_id = data[:2]
     query = secrets.token_bytes(2) + data[2:]
     deadline = time.monotonic() + timeout
+    sent = _question_of(query)
 
     with socket.socket(family, socket.SOCK_DGRAM) as sock:
         # connect() makes the kernel drop datagrams from any other address/port.
@@ -115,7 +119,7 @@ def _forward_plain(data: bytes, upstream: str, timeout: float) -> bytes:
                 raise TimeoutError(f"no matching response from {upstream}")
             sock.settimeout(remaining)
             resp = sock.recv(65535)
-            verdict = _check_response(query, resp)
+            verdict = _check_response_question(query, resp, sent)
             if verdict == "ok":
                 break
             if verdict == "case":
