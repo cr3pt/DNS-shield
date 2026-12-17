@@ -35,7 +35,7 @@ EXPOSE 53/udp 53/tcp 3000/tcp 80/tcp 443/tcp
 
 # Reduce steady-state Python process startups on small hosts.
 HEALTHCHECK --interval=60s --timeout=5s --start-period=10s \
-    CMD python -m app.healthcheck
+    CMD ["python", "-m", "app.healthcheck"]
 
 ENTRYPOINT ["/entrypoint.sh"]
 CMD ["python", "-m", "app.main"]

@@ -26,6 +26,17 @@ from app.web.models import (
 )
 
 
+def _safe_next_path(value: str | None) -> str:
+    """A same-site path to go to after sign-in, or "/". Rejects anything a
+    browser could read as another host: "//evil", "/\\evil" (browsers treat
+    a backslash like a slash) and control characters."""
+    if not value or not value.startswith("/") or len(value) > 2048:
+        return "/"
+    if value.startswith("//") or "\\" in value or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value):
+        return "/"
+    return value
+
+
 def register(app: FastAPI, ctx: AppContext) -> None:
     NO_CACHE = ctx.NO_CACHE
     _clear_auth_cookies = ctx._clear_auth_cookies
@@ -163,7 +174,7 @@ def register(app: FastAPI, ctx: AppContext) -> None:
         if not cfg.get("enabled"):
             raise HTTPException(status_code=404, detail="Single sign-on is not enabled")
         nonce = secrets.token_urlsafe(24)
-        safe_next = next if next.startswith("/") and not next.startswith("//") else "/"
+        safe_next = _safe_next_path(next)
         state = pending_sso.create(nonce, safe_next)
         try:
             auth_url = build_authorization_url(cfg, _sso_redirect_uri(request), state, nonce)
