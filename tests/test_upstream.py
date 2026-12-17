@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: BSD-3-Clause AND LicenseRef-Commons-Clause
 # See the LICENSE file in the project root for full license terms.
 
+import pytest
+
 from app.blocklist import BlocklistManager
-from app.upstream import _split_host_port, hostname_of
+from app.upstream import _recv_exact, _split_host_port, hostname_of
 
 
 def test_split_host_port_hostname_with_custom_port():
@@ -77,3 +79,29 @@ def test_block_reason_survives_malformed_upstream_entry(config_store, tmp_path):
     ))
     blocklist = BlocklistManager(config_store, tmp_path / "cache")
     assert blocklist.block_reason("example.com", "1.2.3.4") is None
+
+
+class _FragmentedSocket:
+    def __init__(self, chunks):
+        self.chunks = iter(chunks)
+
+    def recv(self, size):
+        chunk = next(self.chunks, b"")
+        assert len(chunk) <= size
+        return chunk
+
+
+@pytest.mark.parametrize("chunks", [[b"abcdef"], [b"a", b"bc", b"def"]])
+def test_recv_exact_handles_fragmentation(chunks):
+    result = _recv_exact(_FragmentedSocket(chunks), 6)
+    assert result == b"abcdef"
+    assert isinstance(result, bytes)
+
+
+def test_recv_exact_rejects_early_eof():
+    with pytest.raises(ConnectionError):
+        _recv_exact(_FragmentedSocket([b"a"]), 2)
+
+
+def test_recv_exact_empty_frame():
+    assert _recv_exact(_FragmentedSocket([]), 0) == b""
