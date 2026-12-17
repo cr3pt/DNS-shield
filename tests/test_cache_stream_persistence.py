@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: BSD-3-Clause AND LicenseRef-Commons-Clause
 import json
 
-from dnslib import A, DNSRecord, RR
+from dnslib import RR, A, DNSRecord
 
 from app.dns_cache import DNSCache
 
