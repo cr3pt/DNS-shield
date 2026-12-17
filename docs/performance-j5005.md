@@ -104,3 +104,8 @@ Reuse parsed IP addresses and CIDR patterns across matching and specificity calc
 ### Stage 10: answer IP checks without CIDR rules
 
 After checking exact blocked answer IPs, skip address parsing only when the captured network list is empty. The snapshot lock, exact-match precedence and all configured CIDR checks are unchanged. No performance gains have been measured.
+
+
+### Stage 15: container healthcheck cadence
+
+The image runs its existing HTTP/HTTPS health probe every 60 seconds instead of 30 seconds. This halves the scheduled steady-state Python probe starts, but delays detection of consecutive failures. Timeout, startup grace and health criteria are unchanged. Operators requiring faster detection can override `healthcheck.interval` to `30s` in Compose. No energy savings have been measured.
