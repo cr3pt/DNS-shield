@@ -80,7 +80,15 @@ const totpCodeInput = document.getElementById("totp-code");
 const passkeyBtn = document.getElementById("passkey-btn");
 
 const params = new URLSearchParams(location.search);
-const nextUrl = params.get("next") || "/";
+// Only a path on this site: "//host" or "/\\host" would leave it (browsers
+// read a backslash as a slash), so those - and control characters - fall back to "/".
+function safeNextUrl(value) {
+  if (!value || !value.startsWith("/") || value.startsWith("//") || value.includes("\\") || /[\u0000-\u001f\u007f]/.test(value)) {
+    return "/";
+  }
+  return value;
+}
+const nextUrl = safeNextUrl(params.get("next"));
 let pendingTotpToken = null;
 
 const ssoErrors = {
@@ -100,7 +108,7 @@ fetch("/api/whoami").then((r) => r.json()).then((body) => {
   if (body.sso_enabled) {
     const btn = document.getElementById("sso-btn");
     btn.textContent = t("login.sign_in_with", "Sign in with ") + (body.sso_button_label || "SSO");
-    btn.href = "/api/sso/login?next=" + encodeURIComponent(nextUrl.startsWith("/") ? nextUrl : "/");
+    btn.href = "/api/sso/login?next=" + encodeURIComponent(nextUrl);
     btn.style.display = "block";
     document.getElementById("sso-divider").style.display = "flex";
   }
@@ -140,7 +148,7 @@ form.addEventListener("submit", async (e) => {
       }
       return;
     }
-    location.href = nextUrl.startsWith("/") ? nextUrl : "/";
+    location.href = nextUrl;
   } catch (err) {
     errorBox.textContent = err.message || t("login.sign_in_failed", "Sign in failed");
     errorBox.style.display = "block";
@@ -168,7 +176,7 @@ totpForm.addEventListener("submit", async (e) => {
       const body = await res.json().catch(() => ({}));
       throw new Error(body.detail || t("login.incorrect_code", "Incorrect code"));
     }
-    location.href = nextUrl.startsWith("/") ? nextUrl : "/";
+    location.href = nextUrl;
   } catch (err) {
     errorBox.textContent = err.message || t("login.verification_failed", "Verification failed");
     errorBox.style.display = "block";
@@ -219,7 +227,7 @@ passkeyBtn.addEventListener("click", async () => {
       const body = await verifyRes.json().catch(() => ({}));
       throw new Error(body.detail || t("login.passkey_signin_failed", "Passkey sign-in failed"));
     }
-    location.href = nextUrl.startsWith("/") ? nextUrl : "/";
+    location.href = nextUrl;
   } catch (err) {
     errorBox.textContent = err.message || t("login.passkey_failed", "Passkey sign-in failed or was cancelled");
     errorBox.style.display = "block";

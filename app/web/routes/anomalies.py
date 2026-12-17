@@ -43,14 +43,26 @@ def register(app: FastAPI, ctx: AppContext) -> None:
         return rows
 
     @app.get("/api/anomalies/count")
-    def anomalies_count(_: dict[str, Any] = Depends(require_permission("view_anomalies"))) -> dict[str, int]:
-        return {"unacknowledged": anomaly.unacknowledged_count() if anomaly is not None else 0}
+    def anomalies_count(user: dict[str, Any] = Depends(require_permission("view_anomalies"))) -> dict[str, int]:
+        if anomaly is None:
+            return {"unacknowledged": 0}
+        allowed = _allowed_client_ips(user)
+        if allowed is None:
+            return {"unacknowledged": anomaly.unacknowledged_count()}
+        visible = set(allowed)
+        rows = anomaly.list(include_acknowledged=False, limit=1000)
+        return {"unacknowledged": sum(1 for r in rows if r.get("client") in visible)}
 
     @app.post("/api/anomalies/check-now")
-    def anomalies_check_now(_: dict[str, Any] = Depends(require_permission("view_anomalies"))) -> list[dict[str, Any]]:
+    def anomalies_check_now(user: dict[str, Any] = Depends(require_permission("view_anomalies"))) -> list[dict[str, Any]]:
         if anomaly is None:
             return []
-        return anomaly.check_once()
+        found = anomaly.check_once()
+        allowed = _allowed_client_ips(user)
+        if allowed is not None:
+            visible = set(allowed)
+            found = [r for r in found if r.get("client") in visible]
+        return found
 
     @app.post("/api/anomalies/reanalyze")
     def anomalies_reanalyze(body: ReanalyzeIn, _: dict[str, Any] = Depends(require_admin)) -> list[dict[str, Any]]:
