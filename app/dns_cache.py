@@ -267,6 +267,8 @@ class DNSCache:
                 try:
                     qname, qtype, qclass, variant = entry["key"]
                     expires_at = float(entry["expires_at"])
+                    if expires_at <= now:
+                        continue
                     hits = int(entry["hits"])
                     answers = [self._decode_rr(blob) for blob in entry["answers"]]
                     negative = None
@@ -285,23 +287,25 @@ class DNSCache:
             return
         with self._lock:
             snapshot = list(self._store.items())
-        entries = []
-        for key, (expires_at, answers, hits, negative) in snapshot:
-            entry = {
-                "key": list(key),
-                "expires_at": expires_at,
-                "hits": hits,
-                "answers": [self._encode_rr(rr) for rr in answers],
-            }
-            if negative is not None:
-                entry["rcode"] = negative[0]
-                entry["authority"] = [self._encode_rr(rr) for rr in negative[1]]
-            entries.append(entry)
         try:
             self._persist_path.parent.mkdir(parents=True, exist_ok=True)
             tmp_path = self._persist_path.with_suffix(".tmp")
             with open(tmp_path, "w", encoding="utf-8") as f:
-                json.dump({"version": _PERSIST_VERSION, "entries": entries}, f)
+                f.write('{"version": ' + str(_PERSIST_VERSION) + ', "entries": [')
+                for index, (key, (expires_at, answers, hits, negative)) in enumerate(snapshot):
+                    entry = {
+                        "key": list(key),
+                        "expires_at": expires_at,
+                        "hits": hits,
+                        "answers": [self._encode_rr(rr) for rr in answers],
+                    }
+                    if negative is not None:
+                        entry["rcode"] = negative[0]
+                        entry["authority"] = [self._encode_rr(rr) for rr in negative[1]]
+                    if index:
+                        f.write(", ")
+                    json.dump(entry, f)
+                f.write("]}")
             tmp_path.replace(self._persist_path)
         except OSError:
             pass
