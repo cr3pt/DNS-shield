@@ -22,6 +22,9 @@ def _is_unsafe_address(address: str) -> bool:
         or addr.is_multicast
         or addr.is_reserved
         or addr.is_unspecified
+        # Anything else that isn't globally routable, e.g. 100.64.0.0/10
+        # (carrier-grade NAT, Tailscale), which is_private doesn't cover.
+        or not addr.is_global
     )
 
 

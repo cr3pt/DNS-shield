@@ -2,17 +2,17 @@
 # See the LICENSE file in the project root for full license terms.
 dnslib==0.9.26
 fastapi==0.168.1
-uvicorn[standard]==0.57.0
-PyYAML==6.0.4
+uvicorn[standard]==0.58.0
+PyYAML==6.0.5
 requests==2.34.2
-python-multipart==0.0.34
+python-multipart==0.0.35
 bcrypt==5.1.0
 cryptography==51.0.1
 pyOpenSSL==26.5.1
 pyotp==2.12.5
-qrcode==8.2
+qrcode==8.3.1
 webauthn==3.0.1
-Authlib==1.9.11
+Authlib==1.9.12
 joserfc==1.8.0
 pyroute2==0.9.8
 tldextract==5.4.0

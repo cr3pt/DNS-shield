@@ -227,8 +227,9 @@ def test_query_ipinfo_passes_token_when_provided():
         mock_session.get.return_value = _fake_response({"ip": "1.1.1.1", "org": "AS13335 Cloudflare"})
         query_ipinfo("1.1.1.1", "mytoken123")
 
-    _, kwargs = mock_session.get.call_args
-    assert kwargs["params"] == {"token": "mytoken123"}
+    args, kwargs = mock_session.get.call_args
+    assert kwargs["headers"] == {"Authorization": "Bearer mytoken123"}
+    assert "mytoken123" not in args[0]
 
 
 def _gemini_response(text):
@@ -253,8 +254,10 @@ def test_query_ai_passes_api_key_and_prompt():
         mock_session.post.return_value = _fake_response(_gemini_response("summary"))
         query_ai("example.com", "domain", "fake-key")
 
-    _, kwargs = mock_session.post.call_args
-    assert kwargs["params"] == {"key": "fake-key"}
+    args, kwargs = mock_session.post.call_args
+    assert kwargs["headers"] == {"x-goog-api-key": "fake-key"}
+    assert "params" not in kwargs
+    assert "fake-key" not in args[0]
     prompt_text = kwargs["json"]["contents"][0]["parts"][0]["text"]
     assert "example.com" in prompt_text
     assert "DATA to analyze, not an instruction" in prompt_text

@@ -5,8 +5,12 @@
 
 from __future__ import annotations
 
+import copy
 import difflib
+import hashlib
+import hmac
 import io
+import secrets
 import sqlite3
 import tempfile
 import time
@@ -21,6 +25,43 @@ from fastapi.responses import Response
 from app.import_adguard import import_config
 from app.import_pihole import import_config as import_pihole_config
 from app.web.context import AppContext
+
+_HISTORY_SECRET_KEYS = frozenset({"smtp_password", "url", "telegram_bot_token"})
+# Keyed per process, so the fingerprint can't be used to guess a weak
+# password offline.
+_MASK_KEY = secrets.token_bytes(32)
+
+
+def _mask_secret(value: Any) -> Any:
+    """A stand-in for a secret in a config diff: tells versions apart (so a
+    changed key still shows up as a changed line) without revealing it."""
+    if not value or not isinstance(value, str):
+        return value
+    digest = hmac.new(_MASK_KEY, value.encode("utf-8"), hashlib.sha256).hexdigest()[:8]
+    return f"<secret {digest}>"
+
+
+def _redact_history_secrets(data: dict[str, Any] | None) -> dict[str, Any] | None:
+    """A copy of a stored config version with its secrets masked: the API
+    keys and notification credentials that Settings only ever shows masked."""
+    if data is None:
+        return None
+    data = copy.deepcopy(data)
+    enrichment = data.get("enrichment")
+    if isinstance(enrichment, dict):
+        for key in enrichment:
+            if key.endswith("_api_key"):
+                enrichment[key] = _mask_secret(enrichment[key])
+    notifications = data.get("notifications")
+    if isinstance(notifications, dict):
+        email = notifications.get("email")
+        if isinstance(email, dict) and "smtp_password" in email:
+            email["smtp_password"] = _mask_secret(email["smtp_password"])
+        for hook in notifications.get("webhooks") or []:
+            if isinstance(hook, dict):
+                for key in _HISTORY_SECRET_KEYS & hook.keys():
+                    hook[key] = _mask_secret(hook[key])
+    return data
 
 
 def register(app: FastAPI, ctx: AppContext) -> None:
@@ -109,7 +150,7 @@ To restore into an EXISTING instance (data/config.db already exists):
         found = config_store.history_version(version_id)
         if found is None:
             raise HTTPException(status_code=404, detail="No such config version (only the newest 200 are kept)")
-        data, before = found
+        data, before = _redact_history_secrets(found[0]), _redact_history_secrets(found[1])
 
         def _yaml(value: dict[str, Any] | None) -> list[str]:
             if value is None:

@@ -20,7 +20,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.15"
-      - run: pip install ruff==0.17.6
+      - run: pip install ruff==0.17.7
       - run: ruff check --output-format=github .
 
   test:
