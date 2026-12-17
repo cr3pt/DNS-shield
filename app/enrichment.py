@@ -66,6 +66,10 @@ def _http_error_message(exc: requests.HTTPError) -> str:
     return f"HTTP {status}" if status else str(exc)
 
 
+def _redact(text: str, secret: str) -> str:
+    return text.replace(secret, "***") if secret else text
+
+
 def _network_error_message(exc: Exception) -> str:
     if isinstance(exc, requests.Timeout):
         return "timed out - the service didn't respond in time"
@@ -282,8 +286,10 @@ def query_shodan(ip: str, api_key: str) -> dict[str, Any]:
     except requests.HTTPError as exc:
         return {"configured": True, "ok": False, "error": _http_error_message(exc)}
     except Exception as exc:
-        logger.warning("Shodan lookup failed for %s: %s", ip, exc)
-        return {"configured": True, "ok": False, "error": _network_error_message(exc)}
+        # Shodan only takes the key as ?key=, and requests puts the URL into
+        # connection errors - keep the key out of the log and the reply.
+        logger.warning("Shodan lookup failed for %s: %s", ip, _redact(str(exc), api_key))
+        return {"configured": True, "ok": False, "error": _redact(_network_error_message(exc), api_key)}
 
 
 def query_urlhaus(target: str, target_type: str, api_key: str) -> dict[str, Any]:
@@ -562,8 +568,10 @@ def query_rdap_ip(ip: str) -> dict[str, Any]:
 def query_ipinfo(ip: str, api_key: str) -> dict[str, Any]:
     url = f"https://ipinfo.io/{quote(ip, safe='')}/json"
     try:
+        # Token in a header, not ?token=: a URL ends up in exception messages
+        # and logs.
         resp = _session.get(
-            url, params={"token": api_key} if api_key else None, timeout=_TIMEOUT
+            url, headers={"Authorization": f"Bearer {api_key}"} if api_key else None, timeout=_TIMEOUT
         )
         resp.raise_for_status()
         data = resp.json()
@@ -685,7 +693,7 @@ def query_ai(target: str, target_type: str, api_key: str) -> dict[str, Any]:
         try:
             resp = _session.post(
                 url,
-                params={"key": api_key},
+                headers={"x-goog-api-key": api_key},
                 json={"contents": [{"parts": [{"text": prompt}]}]},
                 timeout=_TIMEOUT,
             )

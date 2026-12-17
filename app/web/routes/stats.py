@@ -55,12 +55,24 @@ def register(app: FastAPI, ctx: AppContext) -> None:
     require_permission = ctx.require_permission
     stats = ctx.stats
 
+    def _visible_client_names(allowed: list[str] | None) -> dict[str, str]:
+        """Device names (IP -> hostname) the user may see: all of them for an
+        admin (allowed is None), otherwise only those of their own clients."""
+        if client_names is None:
+            return {}
+        names = client_names.snapshot()
+        if allowed is None:
+            return names
+        visible = set(allowed)
+        return {ip: name for ip, name in names.items() if ip in visible}
+
     @app.get("/api/stats")
     def get_stats(
         top_n: int = Query(25, ge=1, le=500), log_n: int = Query(200, ge=0, le=5000), user: dict[str, Any] = Depends(require_auth)
     ) -> dict[str, Any]:
-        snapshot = stats.snapshot(top_n=top_n, log_n=log_n, client_ips=_allowed_client_ips(user))
-        snapshot["client_names"] = client_names.snapshot() if client_names is not None else {}
+        allowed = _allowed_client_ips(user)
+        snapshot = stats.snapshot(top_n=top_n, log_n=log_n, client_ips=allowed)
+        snapshot["client_names"] = _visible_client_names(allowed)
         return snapshot
 
     @app.get("/api/stats/timeseries")
@@ -173,7 +185,7 @@ def register(app: FastAPI, ctx: AppContext) -> None:
         return {
             "clients": sorted(clients),
             "groups": group_names,
-            "client_names": client_names.snapshot() if client_names is not None else {},
+            "client_names": _visible_client_names(allowed),
         }
 
     def _log_filters(user, domain, client, qtype, blocked, since, until, group, no_group) -> dict[str, Any]:
@@ -186,7 +198,7 @@ def register(app: FastAPI, ctx: AppContext) -> None:
 
         client_ips: list[str] | None = None
         if client and client_names is not None:
-            names = client_names.snapshot()
+            names = _visible_client_names(_allowed_client_ips(user))
             matches = [ip for ip, name in names.items() if client.lower() in name.lower()]
             client_ips = matches or None
         return {
@@ -216,7 +228,7 @@ def register(app: FastAPI, ctx: AppContext) -> None:
     ) -> StreamingResponse:
         """The filtered query log as a download (CSV or JSON lines), newest first."""
         filters = _log_filters(user, domain, client, qtype, blocked, since, until, group, no_group)
-        names = client_names.snapshot() if client_names is not None else {}
+        names = _visible_client_names(_allowed_client_ips(user))
         groups: dict[str, str | None] = {}
 
         def group_of(ip: str) -> str:
@@ -276,7 +288,7 @@ def register(app: FastAPI, ctx: AppContext) -> None:
             "rows": rows,
             "total": total,
             "client_groups": client_groups,
-            "client_names": client_names.snapshot() if client_names is not None else {},
+            "client_names": _visible_client_names(_allowed_client_ips(user)),
         }
 
     @app.delete("/api/query-log")
