@@ -243,6 +243,26 @@ class Stats:
             counts[key] = counts.get(key, 0) + 1
         return [key + (count,) for key, count in counts.items()]
 
+    @staticmethod
+    def _batch_aggregates(rows: list[tuple]) -> tuple[list[tuple], list[tuple]]:
+        counts: dict[tuple, int] = {}
+        spans: dict[str, tuple[float, float]] = {}
+        for row in rows:
+            ts, client = row[0], row[3]
+            key = (int(ts // 3600), client, row[1], row[2], row[4], row[5] or "")
+            counts[key] = counts.get(key, 0) + 1
+            span = spans.get(client)
+            if span is None:
+                spans[client] = (ts, ts)
+            elif ts < span[0]:
+                spans[client] = (ts, span[1])
+            elif ts > span[1]:
+                spans[client] = (span[0], ts)
+        return (
+            [key + (count,) for key, count in counts.items()],
+            [(client, first, last) for client, (first, last) in spans.items()],
+        )
+
     def _writer_loop(self) -> None:
         # The writer must never die: if it did, the query log would silently
         # stop and the in-memory queue would grow without bound. A failed
@@ -266,9 +286,10 @@ class Stats:
             try:
                 if conn is None:
                     conn = self._connect()
+                hourly, clients = self._batch_aggregates(pending)
                 conn.executemany(self._INSERT_SQL, pending)
-                conn.executemany(self._HOURLY_SQL, self._hourly_counts(pending))
-                conn.executemany(self._CLIENTS_SQL, self._client_spans(pending))
+                conn.executemany(self._HOURLY_SQL, hourly)
+                conn.executemany(self._CLIENTS_SQL, clients)
                 conn.commit()
                 pending = []
                 backoff = self._flush_interval
