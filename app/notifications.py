@@ -25,6 +25,22 @@ def _relevant(anomalies: list[dict[str, Any]], min_severity: str) -> list[dict[s
     return [a for a in anomalies if _SEVERITY_RANK.get(a.get("severity", "medium"), 1) >= min_rank]
 
 
+def _post_webhook(url: str, label: str, **kwargs: Any) -> None:
+    """POST to a webhook and raise RuntimeError on failure, with a message
+    that never contains the URL: Discord/Slack webhook URLs and the Telegram
+    bot token in its path are secrets, and requests puts the whole URL into
+    its exceptions ("... for url: https://api.telegram.org/bot<token>/..."),
+    which would end up in the log and in the API's error reply."""
+    try:
+        resp = requests.post(url, timeout=_WEBHOOK_TIMEOUT, **kwargs)
+        resp.raise_for_status()
+    except requests.HTTPError as exc:
+        status = exc.response.status_code if exc.response is not None else None
+        raise RuntimeError(f"{label} answered HTTP {status}") from None
+    except requests.RequestException as exc:
+        raise RuntimeError(f"could not reach {label} ({type(exc).__name__})") from None
+
+
 class NotificationSender:
     def __init__(self, config_store):
         self._config = config_store
@@ -108,27 +124,24 @@ class NotificationSender:
                 raise ValueError("Discord webhook URL is required")
             check_public_url(url)
             with public_dns_guard(url):
-                resp = requests.post(url, json={"content": text}, timeout=_WEBHOOK_TIMEOUT, allow_redirects=False)
-            resp.raise_for_status()
+                _post_webhook(url, "the Discord webhook", json={"content": text}, allow_redirects=False)
         elif wtype == "slack":
             url = (cfg.get("url") or "").strip()
             if not url:
                 raise ValueError("Slack webhook URL is required")
             check_public_url(url)
             with public_dns_guard(url):
-                resp = requests.post(url, json={"text": text}, timeout=_WEBHOOK_TIMEOUT, allow_redirects=False)
-            resp.raise_for_status()
+                _post_webhook(url, "the Slack webhook", json={"text": text}, allow_redirects=False)
         elif wtype == "telegram":
             token = (cfg.get("telegram_bot_token") or "").strip()
             chat_id = (cfg.get("telegram_chat_id") or "").strip()
             if not token or not chat_id:
                 raise ValueError("Telegram bot token and chat ID are required")
-            resp = requests.post(
+            _post_webhook(
                 f"https://api.telegram.org/bot{token}/sendMessage",
+                "the Telegram API",
                 json={"chat_id": chat_id, "text": text},
-                timeout=_WEBHOOK_TIMEOUT,
             )
-            resp.raise_for_status()
         else:
             raise ValueError(f"Unknown webhook type: {wtype!r}")
 
