@@ -231,13 +231,21 @@ def _forward_doh(data: bytes, url: str, timeout: float) -> bytes:
 
 
 def _recv_exact(sock, n: int) -> bytes:
-    buf = b""
+    if n <= 0:
+        return b""
+    # Most DNS frames arrive in one read; avoid allocating a buffer then.
+    first = sock.recv(n)
+    if len(first) == n:
+        return first
+    if not first:
+        raise ConnectionError("upstream closed connection early")
+    buf = bytearray(first)
     while len(buf) < n:
         chunk = sock.recv(n - len(buf))
         if not chunk:
             raise ConnectionError("upstream closed connection early")
-        buf += chunk
-    return buf
+        buf.extend(chunk)
+    return bytes(buf)
 
 
 def is_disabled(entry: str) -> bool:
